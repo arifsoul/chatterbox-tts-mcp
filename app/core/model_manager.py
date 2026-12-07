@@ -29,6 +29,7 @@ from app.core.audio import (
     match_rms_loudness,
     stitch_audio_chunks,
     trim_and_clean_event_audio,
+    trim_speech_chunk_edges,
 )
 from app.core.emotions import parse_tagged_segments, resolve_emotion_params
 from app.core.humaneness_vc import (
@@ -992,8 +993,8 @@ class ModelManager:
         custom_dict = self.pronunciation_dict.get() if (use_norm and use_foreign) else {}
 
         segments = parse_tagged_segments(text, default_emotion=emotion, default_intensity=intensity)
-        # Store (kind, wav_np, em_label) so speech chunks & paralinguistic events are volume-leveled smoothly
-        rendered_pieces: List[Tuple[str, np.ndarray, Optional[str]]] = []
+        # Store (kind, wav_np, em_label, text_tail) so speech chunks & paralinguistic events are volume-leveled & paused naturally
+        rendered_pieces: List[Tuple[str, np.ndarray, Optional[str], str]] = []
         total_chunks = 0
         used_emotions: List[str] = []
         models_used: List[str] = []
@@ -1074,7 +1075,7 @@ class ModelManager:
                                 max_duration_sec=piece.event.max_duration_sec,
                             )
                             if len(ev_np) > 0:
-                                rendered_pieces.append(("event", ev_np, None))
+                                rendered_pieces.append(("event", ev_np, None, ""))
                             continue
 
                         lang_segments = split_language_segments(
@@ -1189,7 +1190,8 @@ class ModelManager:
                                 seg_total_speed = max(0.5, min(2.0, float(speed) * float(em_speed)))
                                 if abs(seg_total_speed - 1.0) >= 1e-3:
                                     wav_np = adjust_speed(wav_np, int(seg_model.sr), seg_total_speed)
-                                rendered_pieces.append(("speech", wav_np, em_label))
+                                wav_np = trim_speech_chunk_edges(wav_np, int(seg_model.sr))
+                                rendered_pieces.append(("speech", wav_np, em_label, chunk.rstrip()))
             finally:
                 # Always restore default conditionals on every touched model so voice identity never leaks
                 for touched in touched_entries.values():
@@ -1209,13 +1211,15 @@ class ModelManager:
 
         normal_speech_rms_vals = [
             _active_speech_rms(w)
-            for kind, w, lbl in rendered_pieces
+            for kind, w, lbl, _ in rendered_pieces
             if kind == "speech" and len(w) > 0 and not (lbl and "whisper" in lbl.lower())
         ]
         normal_speech_rms_vals = [v for v in normal_speech_rms_vals if v > 1e-4]
         target_speech_rms = float(np.median(normal_speech_rms_vals)) if normal_speech_rms_vals else 0.0
         all_wavs: List[np.ndarray] = []
-        for kind, w, lbl in rendered_pieces:
+        pause_ms_list: List[int] = []
+        base_sentence_pause = min(self.settings.chunk_pause_ms, 160)
+        for idx, (kind, w, lbl, tail_txt) in enumerate(rendered_pieces):
             if target_speech_rms > 1e-4 and len(w) > 0:
                 if kind == "event":
                     all_wavs.append(match_rms_loudness(w, target_speech_rms * 0.85))
@@ -1228,18 +1232,26 @@ class ModelManager:
             else:
                 all_wavs.append(w)
 
-        has_events = any(kind == "event" for kind, _, _ in rendered_pieces)
-        pause_ms = min(self.settings.chunk_pause_ms, 95) if has_events else self.settings.chunk_pause_ms
+            if idx < len(rendered_pieces) - 1:
+                next_kind = rendered_pieces[idx + 1][0]
+                if kind == "event" or next_kind == "event":
+                    pause_ms_list.append(50)
+                elif tail_txt and tail_txt[-1] in ",;:—–":
+                    pause_ms_list.append(min(base_sentence_pause, 85))
+                else:
+                    pause_ms_list.append(base_sentence_pause)
+
         stitched = stitch_audio_chunks(
             all_wavs,
             sample_rate=primary_sr,
-            pause_ms=pause_ms,
+            pause_ms=base_sentence_pause,
+            pause_ms_list=pause_ms_list,
         )
 
         # Apply studio warm broadcast mastering (100% server-side; smooths harshness & stabilizes volume)
         all_speech_whisper = bool(rendered_pieces) and all(
             (kind != "speech") or bool(lbl and "whisper" in lbl.lower())
-            for kind, _, lbl in rendered_pieces
+            for kind, _, lbl, _ in rendered_pieces
         )
         if self.settings.audio_mastering:
             stitched = master_voice_audio(

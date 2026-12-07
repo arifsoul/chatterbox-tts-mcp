@@ -189,11 +189,35 @@ def load_and_normalize_reference_audio(
     return wav, sr, round(duration, 3)
 
 
+def trim_speech_chunk_edges(
+    wav: np.ndarray,
+    sample_rate: int,
+    *,
+    top_db: float = 36.0,
+    pad_ms: int = 28,
+) -> np.ndarray:
+    """Trim excessive dead silence at speech chunk edges while keeping a soft natural breath cushion."""
+    arr = np.asarray(wav, dtype=np.float32).reshape(-1)
+    if len(arr) < int(sample_rate * 0.15):
+        return arr
+    arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+    if float(np.max(np.abs(arr))) < 1e-5:
+        return arr
+    trimmed, idx = librosa.effects.trim(arr, top_db=top_db)
+    if len(trimmed) < int(sample_rate * 0.08):
+        return arr
+    pad = int(sample_rate * (pad_ms / 1000.0))
+    start = max(0, int(idx[0]) - pad)
+    end = min(len(arr), int(idx[1]) + pad)
+    return arr[start:end].copy().astype(np.float32)
+
+
 def stitch_audio_chunks(
     chunks: List[np.ndarray],
     sample_rate: int,
     pause_ms: int = 180,
     fade_ms: int = 12,
+    pause_ms_list: Optional[List[int]] = None,
 ) -> np.ndarray:
     """Concatenate synthesized waveforms with smooth edge fades, natural pauses, and peak protection."""
     clean_chunks: List[np.ndarray] = []
@@ -219,12 +243,17 @@ def stitch_audio_chunks(
     if len(clean_chunks) == 1:
         combined = clean_chunks[0]
     else:
-        silence = np.zeros(int(sample_rate * (pause_ms / 1000.0)), dtype=np.float32)
         pieces: List[np.ndarray] = []
         for idx, arr in enumerate(clean_chunks):
             pieces.append(arr)
-            if idx < len(clean_chunks) - 1 and len(silence) > 0:
-                pieces.append(silence)
+            if idx < len(clean_chunks) - 1:
+                cur_pause = (
+                    int(pause_ms_list[idx])
+                    if (pause_ms_list is not None and idx < len(pause_ms_list))
+                    else int(pause_ms)
+                )
+                if cur_pause > 0:
+                    pieces.append(np.zeros(int(sample_rate * (cur_pause / 1000.0)), dtype=np.float32))
         combined = np.concatenate(pieces, axis=0)
 
     peak = float(np.max(np.abs(combined))) if len(combined) else 0.0
