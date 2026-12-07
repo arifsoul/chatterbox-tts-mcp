@@ -51,7 +51,7 @@ PARALINGUISTIC_CATALOG: Tuple[ParalinguisticEvent, ...] = (
         label_id="hela_napas",
         description="Menghela napas panjang / lega / lelah.",
         aliases=("hela_napas", "hela napas", "menghela_napas", "menghela napas", "desah", "sigh"),
-        max_duration_sec=1.6,
+        max_duration_sec=0.95,
     ),
     ParalinguisticEvent(
         id="gasp",
@@ -59,7 +59,7 @@ PARALINGUISTIC_CATALOG: Tuple[ParalinguisticEvent, ...] = (
         label_id="terkesiap",
         description="Terkesiap / menarik napas kaget.",
         aliases=("terkesiap", "kaget_sfx", "gasp"),
-        max_duration_sec=1.3,
+        max_duration_sec=0.80,
     ),
     ParalinguisticEvent(
         id="sniff",
@@ -67,7 +67,7 @@ PARALINGUISTIC_CATALOG: Tuple[ParalinguisticEvent, ...] = (
         label_id="isak",
         description="Sesenggukan / isak tangis.",
         aliases=("isak", "sesenggukan", "terisak", "hiks", "tangis_sfx", "sniff"),
-        max_duration_sec=1.4,
+        max_duration_sec=0.85,
     ),
     ParalinguisticEvent(
         id="cough",
@@ -75,7 +75,7 @@ PARALINGUISTIC_CATALOG: Tuple[ParalinguisticEvent, ...] = (
         label_id="batuk",
         description="Suara batuk singkat.",
         aliases=("batuk", "uhuk", "cough"),
-        max_duration_sec=1.4,
+        max_duration_sec=0.90,
     ),
     ParalinguisticEvent(
         id="groan",
@@ -83,7 +83,7 @@ PARALINGUISTIC_CATALOG: Tuple[ParalinguisticEvent, ...] = (
         label_id="mengerang",
         description="Mengerang / keluhan berat.",
         aliases=("mengerang", "erang", "groan"),
-        max_duration_sec=1.6,
+        max_duration_sec=1.10,
     ),
     ParalinguisticEvent(
         id="shush",
@@ -91,7 +91,7 @@ PARALINGUISTIC_CATALOG: Tuple[ParalinguisticEvent, ...] = (
         label_id="ssst",
         description="Menyuruh diam ('ssst').",
         aliases=("ssst", "sst", "shush"),
-        max_duration_sec=1.3,
+        max_duration_sec=0.90,
     ),
     ParalinguisticEvent(
         id="clear_throat",
@@ -99,7 +99,7 @@ PARALINGUISTIC_CATALOG: Tuple[ParalinguisticEvent, ...] = (
         label_id="berdehem",
         description="Berdehem ('ehem').",
         aliases=("berdehem", "dehem", "ehem", "clear throat", "clear_throat"),
-        max_duration_sec=1.4,
+        max_duration_sec=0.90,
     ),
 )
 

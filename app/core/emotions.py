@@ -71,38 +71,38 @@ _CATALOG: List[EmotionPreset] = [
     _e("relieved", "positive", "lega", 0.45, 0.55, 0.76, 0.96),
     _e("surprised", "positive", "terkejut", 0.88, 0.38, 0.90, 1.06, "kaget", "takjub", "amazed", "wow"),
     # Negative
-    _e("sad", "negative", "sedih", 0.38, 0.62, 0.72, 0.91, "duka", "pilu", "sorrowful"),
-    _e("crying", "negative", "menangis", 0.58, 0.58, 0.76, 0.90, "tangis", "sobbing", "sedih_menangis"),
-    _e("angry", "negative", "marah", 1.05, 0.32, 0.88, 1.06, "murka", "kesal", "furious"),
+    _e("sad", "negative", "sedih", 0.40, 0.52, 0.74, 0.94, "duka", "pilu", "sorrowful"),
+    _e("crying", "negative", "menangis", 0.58, 0.52, 0.76, 0.93, "tangis", "sobbing", "sedih_menangis"),
+    _e("angry", "negative", "marah", 1.05, 0.32, 0.88, 1.05, "murka", "kesal", "furious"),
     _e("annoyed", "negative", "jengkel", 0.78, 0.42, 0.84, 1.03, "kesel", "irritated", "sebal", "gemas"),
     _e("frustrated", "negative", "frustrasi", 0.82, 0.40, 0.85, 1.02, "putus asa", "exasperated"),
-    _e("disappointed", "negative", "kecewa", 0.40, 0.60, 0.74, 0.93, "let down"),
-    _e("scared", "negative", "takut", 0.85, 0.35, 0.92, 1.08, "ketakutan", "afraid", "terrified", "ngeri"),
+    _e("disappointed", "negative", "kecewa", 0.42, 0.52, 0.74, 0.95, "let down"),
+    _e("scared", "negative", "takut", 0.85, 0.35, 0.92, 1.06, "ketakutan", "afraid", "terrified", "ngeri"),
     _e("nervous", "negative", "gugup", 0.68, 0.42, 0.88, 1.04, "cemas", "anxious", "khawatir", "worried"),
-    _e("lonely", "negative", "kesepian", 0.32, 0.65, 0.70, 0.90, "melankolis", "melancholic", "sepi"),
-    _e("guilty", "negative", "bersalah", 0.36, 0.62, 0.72, 0.92, "menyesal", "apologetic", "remorseful"),
-    _e("sarcastic", "negative", "sarkastik", 0.70, 0.45, 0.84, 0.96, "menyindir", "sinis", "mocking", "cynical"),
-    # Calm / Neutral
+    _e("lonely", "negative", "kesepian", 0.38, 0.52, 0.74, 0.94, "melankolis", "melancholic", "sepi"),
+    _e("guilty", "negative", "bersalah", 0.40, 0.52, 0.74, 0.94, "menyesal", "apologetic", "remorseful"),
+    _e("sarcastic", "negative", "sarkastik", 0.70, 0.45, 0.84, 0.97, "menyindir", "sinis", "mocking", "cynical"),
+    # Calm / Neutral (keep cfg_weight <= 0.54 & exaggeration >= 0.32 to preserve native Bahasa Indonesia phonetics)
     _e("neutral", "calm", "netral", 0.50, 0.50, 0.80, 1.00, "normal", "biasa", "datar"),
-    _e("calm", "calm", "tenang", 0.30, 0.60, 0.72, 0.96, "santai", "relaxed", "kalem"),
-    _e("soothing", "calm", "menenangkan", 0.28, 0.65, 0.70, 0.92, "lembut", "gentle", "comforting"),
-    _e("whisper", "calm", "berbisik", 0.22, 0.68, 0.68, 0.91, "bisik", "whispering", "hushed"),
-    _e("sleepy", "calm", "mengantuk", 0.20, 0.70, 0.68, 0.88, "ngantuk", "drowsy", "tired", "lelah", "capek"),
-    _e("serious", "calm", "serius", 0.42, 0.58, 0.74, 0.97, "tegas", "stern", "firm"),
-    _e("thoughtful", "calm", "merenung", 0.35, 0.60, 0.74, 0.93, "berpikir", "reflective", "pensive"),
+    _e("calm", "calm", "tenang", 0.38, 0.50, 0.74, 0.97, "santai", "relaxed", "kalem"),
+    _e("soothing", "calm", "menenangkan", 0.36, 0.50, 0.74, 0.95, "lembut", "gentle", "comforting"),
+    _e("whisper", "calm", "berbisik", 0.34, 0.48, 0.72, 0.95, "bisik", "whispering", "hushed"),
+    _e("sleepy", "calm", "mengantuk", 0.35, 0.46, 0.74, 0.94, "ngantuk", "drowsy", "tired", "lelah", "capek"),
+    _e("serious", "calm", "serius", 0.44, 0.52, 0.76, 0.98, "tegas", "stern", "firm"),
+    _e("thoughtful", "calm", "merenung", 0.40, 0.52, 0.76, 0.95, "berpikir", "reflective", "pensive"),
     # Communication Styles
-    _e("professional", "style", "profesional", 0.42, 0.55, 0.74, 1.00, "formal", "corporate"),
+    _e("professional", "style", "profesional", 0.44, 0.52, 0.76, 1.00, "formal", "corporate"),
     _e("friendly", "style", "ramah", 0.62, 0.48, 0.82, 1.02, "hangat", "warm", "welcoming"),
     _e("confident", "style", "yakin", 0.64, 0.48, 0.78, 1.00, "assertive"),
-    _e("storytelling", "style", "bercerita", 0.75, 0.42, 0.85, 0.96, "dongeng", "narrator", "narrative", "storyteller"),
-    _e("dramatic", "style", "dramatis", 1.10, 0.30, 0.90, 0.95, "teatrikal", "theatrical"),
-    _e("news_anchor", "style", "penyiar berita", 0.45, 0.56, 0.72, 1.03, "berita", "news", "anchor", "reporter"),
+    _e("storytelling", "style", "bercerita", 0.75, 0.42, 0.85, 0.97, "dongeng", "narrator", "narrative", "storyteller"),
+    _e("dramatic", "style", "dramatis", 1.10, 0.30, 0.90, 0.96, "teatrikal", "theatrical"),
+    _e("news_anchor", "style", "penyiar berita", 0.46, 0.52, 0.74, 1.02, "berita", "news", "anchor", "reporter"),
     _e("commanding", "style", "berwibawa", 0.78, 0.45, 0.78, 0.98, "memerintah", "authoritative", "komando"),
-    _e("urgent", "style", "mendesak", 0.92, 0.32, 0.88, 1.10, "darurat", "panik", "panicked", "panic"),
+    _e("urgent", "style", "mendesak", 0.92, 0.32, 0.88, 1.08, "darurat", "panik", "panicked", "panic"),
     _e("shouting", "style", "berteriak", 1.38, 0.25, 0.90, 1.02, "teriak", "yelling", "menjerit"),
-    _e("mysterious", "style", "misterius", 0.40, 0.62, 0.76, 0.91, "seram", "spooky", "creepy"),
+    _e("mysterious", "style", "misterius", 0.42, 0.52, 0.76, 0.94, "seram", "spooky", "creepy"),
     _e("motivational", "style", "motivasi", 0.85, 0.38, 0.84, 1.02, "inspiratif", "inspiring", "memotivasi"),
-    _e("empathetic", "style", "empati", 0.46, 0.58, 0.75, 0.95, "peduli", "compassionate", "simpatik", "sympathetic"),
+    _e("empathetic", "style", "empati", 0.46, 0.52, 0.76, 0.96, "peduli", "compassionate", "simpatik", "sympathetic"),
 ]
 
 
@@ -184,11 +184,11 @@ def resolve_emotion_params(
     avg_temp = sum(p.temperature for p in presets) / len(presets)
     avg_speed = sum(p.speed for p in presets) / len(presets)
 
-    # Scale deviation from neutral baseline by intensity
-    exag = max(0.0, min(1.8, 0.5 + (avg_exag - 0.5) * scale))
-    cfg = max(0.15, min(0.95, 0.5 + (avg_cfg - 0.5) * scale))
-    temp = max(0.3, min(1.5, 0.8 + (avg_temp - 0.8) * scale))
-    spd = max(0.8, min(1.25, 1.0 + (avg_speed - 1.0) * scale))
+    # Scale deviation from neutral baseline by intensity (clamp cfg <= 0.56 to avoid English-accent drift on Indonesian T3)
+    exag = max(0.25, min(1.8, 0.5 + (avg_exag - 0.5) * scale))
+    cfg = max(0.22, min(0.56, 0.5 + (avg_cfg - 0.5) * scale))
+    temp = max(0.55, min(1.3, 0.8 + (avg_temp - 0.8) * scale))
+    spd = max(0.90, min(1.15, 1.0 + (avg_speed - 1.0) * scale))
 
     label = "+".join(p.id for p in presets)
     if level != "medium":

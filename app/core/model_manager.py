@@ -164,6 +164,36 @@ MULTILINGUAL_LANGUAGE_MAP: Dict[str, str] = {
 }
 
 
+# High-expression dramatic emotions where LAION Humaneness-VC auto-refinement adds vocal depth
+# without overriding calm/conversational Indonesian phonetics.
+HVC_AUTO_EMOTIONS = frozenset(
+    {
+        "sad",
+        "crying",
+        "angry",
+        "shouting",
+        "whisper",
+        "scared",
+        "excited",
+        "dramatic",
+        "urgent",
+        "frustrated",
+        "surprised",
+        "laughing",
+        "joyful",
+        "happy",
+    }
+)
+
+
+def _should_auto_hvc(em_label: Optional[str]) -> bool:
+    if not em_label:
+        return False
+    base = em_label.split(":", 1)[0].strip().lower()
+    parts = [p.strip() for p in base.split("+") if p.strip()]
+    return any(p in HVC_AUTO_EMOTIONS for p in parts)
+
+
 class QueueFullError(RuntimeError):
     """Raised when the inference queue has reached capacity."""
 
@@ -986,9 +1016,9 @@ class ModelManager:
                             total_chunks += 1
                             ev_tensor = turbo_model.generate(
                                 piece.event.turbo_token,
-                                temperature=0.7,
-                                top_p=0.9,
-                                repetition_penalty=1.2,
+                                temperature=0.55,
+                                top_p=0.85,
+                                repetition_penalty=1.3,
                             )
                             if torch.is_tensor(ev_tensor):
                                 ev_np = ev_tensor.squeeze().detach().cpu().numpy().astype(np.float32)
@@ -1070,10 +1100,6 @@ class ModelManager:
                                 else:
                                     wav_np = np.asarray(wav_tensor, dtype=np.float32).squeeze()
 
-                                seg_total_speed = max(0.5, min(2.0, float(speed) * float(em_speed)))
-                                if abs(seg_total_speed - 1.0) >= 1e-3:
-                                    wav_np = adjust_speed(wav_np, int(seg_model.sr), seg_total_speed)
-
                                 should_refine_vc = (
                                     True
                                     if expressive_vc is True
@@ -1084,7 +1110,7 @@ class ModelManager:
                                             True
                                             if vc_mode == "always"
                                             else (
-                                                bool(em_label and not em_label.startswith("neutral"))
+                                                _should_auto_hvc(em_label)
                                                 if vc_mode == "auto"
                                                 else False
                                             )
@@ -1096,6 +1122,8 @@ class ModelManager:
                                     tgt_wav, tgt_sr, tgt_key = _resolve_hvc_target(
                                         wav_np, int(seg_model.sr)
                                     )
+                                    # Gentle steering on Indonesian speech keeps native phoneme articulation intact
+                                    steer = 0.55 if seg_lang_code == "id" else 0.80
                                     vc_out = hvc.convert(
                                         source_wav=wav_np,
                                         source_sr=int(seg_model.sr),
@@ -1103,6 +1131,7 @@ class ModelManager:
                                         target_sr=tgt_sr,
                                         target_cache_key=tgt_key,
                                         emotion_label=em_label,
+                                        steering_strength=steer,
                                         flow_steps=self.settings.expressive_vc_flow_steps,
                                         candidates=eff_vc_candidates,
                                     )
@@ -1113,6 +1142,10 @@ class ModelManager:
                                     wav_np = apply_vocal_expression_effect(
                                         wav_np, int(seg_model.sr), em_label
                                     )
+
+                                seg_total_speed = max(0.5, min(2.0, float(speed) * float(em_speed)))
+                                if abs(seg_total_speed - 1.0) >= 1e-3:
+                                    wav_np = adjust_speed(wav_np, int(seg_model.sr), seg_total_speed)
                                 rendered_pieces.append(("speech", wav_np))
             finally:
                 # Always restore default conditionals on every touched model so voice identity never leaks

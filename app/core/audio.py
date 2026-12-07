@@ -279,7 +279,10 @@ def trim_and_clean_event_audio(
     top_db: float = 30.0,
     pad_ms: int = 35,
 ) -> np.ndarray:
-    """Trim leading/trailing silence from a generated paralinguistic event and cap max length cleanly."""
+    """
+    Trim silence from a generated paralinguistic event, isolate the primary non-verbal
+    burst (stripping trailing hallucinated English filler after a pause), and cap length cleanly.
+    """
     arr = np.asarray(wav, dtype=np.float32).squeeze()
     if arr.ndim > 1:
         arr = np.mean(arr, axis=0, dtype=np.float32)
@@ -287,12 +290,31 @@ def trim_and_clean_event_audio(
     if len(arr) == 0:
         return arr
 
-    trimmed, idx = librosa.effects.trim(arr, top_db=top_db)
-    if len(trimmed) > int(sample_rate * 0.08):
+    # Isolate first contiguous sound-event burst(s); drop trailing speech after a >=110ms pause
+    # once at least 180ms of active sound-event audio has been captured.
+    intervals = librosa.effects.split(arr, top_db=top_db)
+    if len(intervals) > 0:
         pad = int(sample_rate * (pad_ms / 1000.0))
-        start = max(0, int(idx[0]) - pad)
-        end = min(len(arr), int(idx[1]) + pad)
-        arr = arr[start:end].copy()
+        min_burst_samples = int(sample_rate * 0.18)
+        max_gap_samples = int(sample_rate * 0.11)
+        start = max(0, int(intervals[0][0]) - pad)
+        end = min(len(arr), int(intervals[0][1]) + pad)
+        active = int(intervals[0][1] - intervals[0][0])
+        for seg_start, seg_end in intervals[1:]:
+            gap = int(seg_start) - int(end - pad)
+            if active >= min_burst_samples and gap >= max_gap_samples:
+                break
+            end = min(len(arr), int(seg_end) + pad)
+            active += int(seg_end - seg_start)
+        if end - start > int(sample_rate * 0.08):
+            arr = arr[start:end].copy()
+    else:
+        trimmed, idx = librosa.effects.trim(arr, top_db=top_db)
+        if len(trimmed) > int(sample_rate * 0.08):
+            pad = int(sample_rate * (pad_ms / 1000.0))
+            start = max(0, int(idx[0]) - pad)
+            end = min(len(arr), int(idx[1]) + pad)
+            arr = arr[start:end].copy()
 
     max_samples = int(sample_rate * max_duration_sec)
     if max_samples > 0 and len(arr) > max_samples:
