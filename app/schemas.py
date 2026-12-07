@@ -86,6 +86,16 @@ class SynthesizeRequest(BaseModel):
         default=None,
         description="Hybrid multi-model code-switching for [en]...[/en] tags or full foreign sentences (default: true).",
     )
+    expressive_vc: Optional[bool] = Field(
+        default=None,
+        description="Refine speech emotion & humaneness via LAION Humaneness Voice Converter (None=auto for emotional segments, true=always, false=off).",
+    )
+    vc_candidates: Optional[int] = Field(
+        default=None,
+        ge=1,
+        le=16,
+        description="Best-of-N candidates for LAION Humaneness-VC refinement (1=fast, 4/8/16=highest quality).",
+    )
     generation: Optional[GenerationParams] = None
 
     @property
@@ -133,6 +143,16 @@ class VoiceCloneJSONRequest(BaseModel):
         default=None,
         description="Hybrid multi-model code-switching for [en]...[/en] tags or full foreign sentences (default: true).",
     )
+    expressive_vc: Optional[bool] = Field(
+        default=None,
+        description="Refine speech emotion & humaneness via LAION Humaneness Voice Converter (None=auto for emotional segments, true=always, false=off).",
+    )
+    vc_candidates: Optional[int] = Field(
+        default=None,
+        ge=1,
+        le=16,
+        description="Best-of-N candidates for LAION Humaneness-VC refinement (1=fast, 4/8/16=highest quality).",
+    )
     generation: Optional[GenerationParams] = None
 
     @model_validator(mode="after")
@@ -173,6 +193,71 @@ class OpenAISpeechRequest(BaseModel):
     normalize_text: Optional[bool] = Field(default=None)
     pronounce_foreign: Optional[bool] = Field(default=None)
     code_switch: Optional[bool] = Field(default=None)
+    expressive_vc: Optional[bool] = Field(default=None)
+    vc_candidates: Optional[int] = Field(default=None, ge=1, le=16)
+
+
+class VoiceConvertJSONRequest(BaseModel):
+    """Expressive speech-to-speech voice conversion powered by LAION Humaneness Voice Converter."""
+
+    source_audio_base64: Optional[str] = Field(
+        default=None,
+        description="Base64-encoded source expressive audio (speech, laugh, cry, whisper, shout, etc.).",
+    )
+    source_audio_url: Optional[str] = Field(
+        default=None,
+        description="Public HTTP(S) URL to the source expressive audio.",
+    )
+    target_voice_id: Optional[str] = Field(
+        default=None,
+        description="Registered voice_id or name (e.g. 'bram', 'cahaya') whose timbre will be adopted.",
+    )
+    target_audio_base64: Optional[str] = Field(
+        default=None,
+        description="Base64-encoded one-shot target speaker reference audio.",
+    )
+    target_audio_url: Optional[str] = Field(
+        default=None,
+        description="Public HTTP(S) URL to a one-shot target speaker reference audio.",
+    )
+    emotion: Optional[str] = Field(
+        default=None,
+        max_length=100,
+        description="Optional emotion steering preset (e.g. 'sedih', 'marah', 'berbisik', 'senang'). Omit to preserve source emotion faithfully.",
+    )
+    intensity: Optional[str] = Field(
+        default=None,
+        description="Steering intensity when emotion is set: 'low', 'medium', or 'high'.",
+    )
+    candidates: int = Field(
+        default=1,
+        ge=1,
+        le=16,
+        description="Best-of-N candidate count (1=fast, 4/8/16=LAION calibrated reward ranking).",
+    )
+    flow_steps: int = Field(
+        default=10,
+        ge=1,
+        le=50,
+        description="Conditional flow-matching diffusion steps (default 10).",
+    )
+    seed: int = Field(default=20261011, description="Random seed for reproducible conversion.")
+    response_format: AudioFormat = Field(default="wav")
+
+    @model_validator(mode="after")
+    def _validate_vc_sources(self) -> "VoiceConvertJSONRequest":
+        if bool(self.source_audio_base64) == bool(self.source_audio_url):
+            raise ValueError("Provide exactly one of 'source_audio_base64' or 'source_audio_url'.")
+        targets = [
+            bool(self.target_voice_id),
+            bool(self.target_audio_base64),
+            bool(self.target_audio_url),
+        ]
+        if sum(targets) != 1:
+            raise ValueError(
+                "Provide exactly one of 'target_voice_id', 'target_audio_base64', or 'target_audio_url'."
+            )
+        return self
 
 
 class NormalizeTextRequest(BaseModel):

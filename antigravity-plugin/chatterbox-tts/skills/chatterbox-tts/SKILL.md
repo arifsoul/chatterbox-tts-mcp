@@ -4,13 +4,14 @@ description: >-
   Generate natural Bahasa Indonesia speech (`grandhigh/Chatterbox-TTS-Indonesian`),
   English or 23-language multilingual speech, zero-shot or profile-based voice cloning
   (without needing reference transcripts), automatic number/currency/loanword normalization,
-  hybrid bilingual code-switching, and real cloned-voice paralinguistic sound events
-  (`[tawa]`, `[isak]`, `[hela_napas]`, `[terkesiap]`, `[batuk]`, etc. via `ChatterboxTurboTTS`)
-  plus 40+ emotion styles (`[berteriak]`, `[menangis]`, `[berbisik]`). Supports dynamic
+  hybrid bilingual code-switching, real cloned-voice paralinguistic sound events
+  (`[tawa]`, `[isak]`, `[hela_napas]`, `[terkesiap]`, `[batuk]`, etc. via `ChatterboxTurboTTS`),
+  and seamless emotion refinement + expressive speech-to-speech voice conversion powered by
+  LAION Humaneness Voice Converter (`laion/Humaneness-Voice-Converter`). Supports dynamic
   ngrok `BASE_URL` and `API_KEY` updates at runtime without restarting Antigravity.
 ---
 
-# Chatterbox-TTS Indonesian Audio Generation, Voice Cloning & Paralinguistics Workflow
+# Chatterbox-TTS Indonesian Audio Generation, Voice Cloning, Paralinguistics & LAION Humaneness-VC Workflow
 
 Use the `chatterbox-tts` MCP tools to synthesize natural Bahasa Indonesia speech, bilingual speech, expressive sound events, or cloned voices on the remote Colab GPU server while saving output audio locally.
 
@@ -33,10 +34,11 @@ Use the `chatterbox-tts` MCP tools to synthesize natural Bahasa Indonesia speech
 | List models, speakers, & saved voices | `tts_list_models_and_speakers` | *(optional `base_url`, `api_key`)* |
 | List 40+ emotions & 9 sound events | `tts_list_emotions` | *(optional `base_url`, `api_key`)* |
 | Preview normalization & code-switching | `tts_preview_normalize` | `text`, `language="id"`, `normalize_text`, `pronounce_foreign`, `code_switch` |
-| Bahasa Indonesia TTS | `tts_indonesian` | `text`, `voice_id` *(optional)*, `exaggeration`, `cfg_weight`, `emotion`, `intensity`, `normalize_text`, `pronounce_foreign`, `code_switch`, `response_format`, `speed`, `output_path` |
-| Indonesian / English / 23-lang TTS | `tts_synthesize` | `text`, `language` (`id`/`en`/`ja`/`zh`/etc.), `voice`, `exaggeration`, `cfg_weight`, `emotion`, `normalize_text`, `pronounce_foreign`, `code_switch`, `response_format` |
+| Bahasa Indonesia TTS | `tts_indonesian` | `text`, `voice_id` *(optional)*, `exaggeration`, `cfg_weight`, `emotion`, `intensity`, `expressive_vc`, `vc_candidates`, `normalize_text`, `pronounce_foreign`, `code_switch`, `response_format`, `speed`, `output_path` |
+| Indonesian / English / 23-lang TTS | `tts_synthesize` | `text`, `language` (`id`/`en`/`ja`/`zh`/etc.), `voice`, `exaggeration`, `cfg_weight`, `emotion`, `expressive_vc`, `vc_candidates`, `normalize_text`, `pronounce_foreign`, `code_switch`, `response_format` |
 | Register reusable cloned voice | `tts_register_voice` | `name`, `ref_audio_path` *(5-15s WAV/MP3/OGG/FLAC/M4A; no transcript needed)*, `language` |
-| Voice cloning (one-shot or profile) | `tts_voice_clone` | `text` + **either** `voice_id` *(ID or voice name like `'bram'`)* **or** `ref_audio_path`, `language="id"`, `exaggeration`, `cfg_weight`, `emotion`, `normalize_text`, `pronounce_foreign`, `code_switch` |
+| Voice cloning (one-shot or profile) | `tts_voice_clone` | `text` + **either** `voice_id` *(ID or voice name like `'bram'`)* **or** `ref_audio_path`, `language="id"`, `exaggeration`, `cfg_weight`, `emotion`, `expressive_vc`, `vc_candidates`, `normalize_text`, `pronounce_foreign`, `code_switch` |
+| Expressive Speech-to-Speech VC | `tts_voice_convert` | `source_audio_path` + **either** `target_voice_id` **or** `target_audio_path`, `emotion` *(optional)*, `intensity`, `candidates` (`1`/`4`/`8`/`16`), `flow_steps` |
 | Delete saved voice profile | `tts_delete_voice` | `voice_id` |
 
 ## Automatic Text Normalization & Hybrid Code-Switching (ON by default)
@@ -62,7 +64,10 @@ Use the `chatterbox-tts` MCP tools to synthesize natural Bahasa Indonesia speech
    - `[ssst]` / `[shush]` — shush
    - `[berdehem]` / `[dehem]` / `[clear throat]` — clear throat
    - Example: `"Aduh lucu banget! [tawa] Aku nggak kuat. [hela_napas] Ya ampun."`
-2. **40+ Speech Emotion / Style Modifiers**:
-   - Inline tags: `[senang]`, `[sedih:high]`, `[marah]`, `[antusias]`, `[ramah]`, `[bercerita]`, `[menangis]` (sad/trembling prosody; pair with `[isak]` for real sobs), `[berteriak]` (high-energy shouting with vocal presence boost), `[berbisik]` (intimate softer whisper), and `[/]` to reset.
-   - Or control directly with `exaggeration` (`0.0–2.0`, default `0.5`) and `cfg_weight` (`0.0–1.0`, default `0.5`).
-   - For repeated synthesis in the same cloned voice, register once with `tts_register_voice` so Chatterbox `Conditionals` are cached on the server.
+2. **Seamless Emotion Expression via LAION Humaneness Voice Converter (ON automatically for emotional segments)**:
+   - Inline tags: `[senang]`, `[sedih:high]`, `[marah]`, `[antusias]`, `[ramah]`, `[bercerita]`, `[menangis]` (pair with `[isak]` for real sobs), `[berteriak]`, `[berbisik]`, and `[/]` to reset.
+   - Emotional segments are automatically re-rendered through LAION's 40k-RL score-conditioned S3Gen flow decoder + Humaneness Ears Medium 99-attribute predictor (steering emotion & VoiceNet style scores while anchoring the target speaker's 14 static timbre attributes).
+   - Override per call via `expressive_vc=True` (force on all speech), `expressive_vc=False` (disable), and `vc_candidates=4` (or `8`/`16`) for LAION Best-of-N calibrated reward ranking.
+   - Direct Speech-to-Speech Voice Conversion: call `tts_voice_convert(source_audio_path=..., target_voice_id="bram", candidates=4)` to transfer ANY expressive human performance (acting, laughing, crying, whispering, shouting) seamlessly into a target speaker's voice.
+   - Or control TTS prosody directly with `exaggeration` (`0.0–2.0`, default `0.5`) and `cfg_weight` (`0.0–1.0`, default `0.5`).
+   - For repeated synthesis in the same cloned voice, register once with `tts_register_voice` so Chatterbox `Conditionals` & LAION target embeddings are cached on the server.

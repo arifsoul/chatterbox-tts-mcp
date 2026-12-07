@@ -11,14 +11,18 @@ Production-ready **Chatterbox-TTS** HTTP API & **MCP Server** dengan dukungan pe
 | `chatterbox-indonesian` *(default)* | [`grandhigh/Chatterbox-TTS-Indonesian`](https://huggingface.co/grandhigh/Chatterbox-TTS-Indonesian) (`t3_cfg.safetensors`) + [`ResembleAI/chatterbox`](https://huggingface.co/ResembleAI/chatterbox) | TTS **Bahasa Indonesia** natural + **Voice Cloning Bahasa Indonesia** | Mengikuti arsitektur resmi `demo.ipynb`: base `ChatterboxTTS` dengan checkpoint fine-tuned `t3_cfg.safetensors` Bahasa Indonesia |
 | `chatterbox-english` | [`ResembleAI/chatterbox`](https://huggingface.co/ResembleAI/chatterbox) | TTS Bahasa Inggris natural + Voice Cloning | Otomatis dipilih saat `language="en"` |
 | `chatterbox-multilingual` | [`ResembleAI/chatterbox`](https://huggingface.co/ResembleAI/chatterbox) (`ChatterboxMultilingualTTS`) | TTS **23 Bahasa** (`ar`, `da`, `de`, `el`, `en`, `es`, `fi`, `fr`, `he`, `hi`, `it`, `ja`, `ko`, `ms`, `nl`, `no`, `pl`, `pt`, `ru`, `sv`, `sw`, `tr`, `zh`) + Voice Cloning | Lazy-loaded otomatis saat bahasa multilingual diminta |
+| `chatterbox-turbo` | [`ResembleAI/chatterbox-turbo`](https://huggingface.co/ResembleAI/chatterbox-turbo) | 9 **Event Paralinguistik Nyata** (`[tawa]`, `[terkekeh]`, `[hela_napas]`, `[terkesiap]`, `[isak]`, `[batuk]`, `[mengerang]`, `[ssst]`, `[berdehem]`) dalam warna suara kloning yang sama | Lazy-loaded otomatis saat tag event digunakan |
+| `laion-humaneness-vc` | [`laion/Humaneness-Voice-Converter`](https://huggingface.co/laion/Humaneness-Voice-Converter) ([`LAION-AI/chatterbox-voice-conversion`](https://github.com/LAION-AI/chatterbox-voice-conversion)) | **Seamless Emotion Refinement** (40k-RL score-conditioned S3Gen + Ears Medium 99-atribut) & **Expressive Speech-to-Speech Voice Conversion** + Best-of-N (`1/4/8/16`) | Otomatis menyempurnakan segmen emosi TTS (`TTS_EXPRESSIVE_VC_MODE=auto`) & langsung tersedia di `POST /v1/vc/convert*` |
 
 ### Fitur Production-Ready
 - **Penyimpanan Model Permanen di Google Drive (`models/`)**: Semua file bobot (`ve.safetensors`, `s3gen.safetensors`, `t3_cfg.safetensors`, `tokenizer.json`, `conds.pt`, dan `t3_cfg.safetensors` Bahasa Indonesia) disimpan langsung sebagai file nyata di `models/` dengan `HF_HUB_DISABLE_XET=1` (aman dari bug symlink Google Drive FUSE, tidak perlu download ulang saat runtime Colab restart!).
 - **Integrasi Otomatis Colab Secrets**: Memuat `GITHUB_AUTHTOKEN`, `HF_TOKEN`, `NGROK_AUTHTOKEN`, dan `NGROK_DOMAIN` langsung dari Colab Secrets (`google.colab.userdata`).
 - **Zero-Shot & Persistent Voice Cloning Tanpa Transkrip**: Berbeda dari model yang mewajibkan `ref_text`/Whisper, Chatterbox-TTS mengkloning suara langsung dari audio referensi 5–15 detik (baik Bahasa Indonesia maupun 23 bahasa lain). `Conditionals` otomatis di-cache per `voice_id` agar pemanggilan berikutnya jauh lebih cepat, dan state `model.conds` selalu diisolasi per request.
-- **Kontrol Ekspresi Native + 40+ Preset Emosi & Paralinguistik Nyata (`ChatterboxTurboTTS`)**:
+- **Ekspresi Emosi Natural & Seamless (`LAION-AI/chatterbox-voice-conversion`) + Paralinguistik Nyata (`ChatterboxTurboTTS`)**:
   - Kontrol langsung parameter native Chatterbox: `exaggeration` (`0.0–2.0`, default `0.5`) & `cfg_weight` (`0.0–1.0`, default `0.5`).
-  - Gunakan nama emosi Inggris/Indonesia (`senang`, `sedih`, `marah`, `berteriak`, `menangis`, `berbisik`, ...) dan tag suara non-verbal nyata berbasis `ResembleAI/chatterbox-turbo` dalam warna suara kloning yang sama: `[tawa]`/`[laugh]`, `[terkekeh]`/`[chuckle]`, `[hela_napas]`/`[sigh]`, `[terkesiap]`/`[gasp]`, `[isak]`/`[sniff]`, `[batuk]`/`[cough]`, `[mengerang]`/`[groan]`, `[ssst]`/`[shush]`, `[berdehem]` (`GET /v1/emotions`).
+  - Segmen emosi TTS (`[sedih:high]`, `[marah]`, `[berteriak]`, `[menangis]`, `[berbisik]`, `[senang]`, ...) secara **otomatis** disempurnakan melalui **LAION Humaneness Voice Converter** (40k-RL S3Gen + Humaneness Ears Medium 99-skor) untuk ekspresi emosi & humaneness yang lebih natural sambil mempertahankan 14 atribut timbre statis pembicara target (`expressive_vc=True/False`, `vc_candidates=1|4|8|16`).
+  - Mendukung **Expressive Speech-to-Speech Voice Conversion** langsung (`POST /v1/vc/convert`, `POST /v1/vc/convert/upload`, MCP tool `tts_voice_convert`) — ubah rekaman suara ekspresif (tawa, tangis, bisik, teriak, akting) ke warna suara profil mana saja secara seamless.
+  - 9 tag suara non-verbal nyata berbasis `ResembleAI/chatterbox-turbo` dalam warna suara kloning yang sama: `[tawa]`/`[laugh]`, `[terkekeh]`/`[chuckle]`, `[hela_napas]`/`[sigh]`, `[terkesiap]`/`[gasp]`, `[isak]`/`[sniff]`, `[batuk]`/`[cough]`, `[mengerang]`/`[groan]`, `[ssst]`/`[shush]`, `[berdehem]` (`GET /v1/emotions`).
 - **Normalisasi Otomatis Angka, Mata Uang, Kata Serapan & Hybrid Code-Switching**:
   - Otomatis mengubah angka, mata uang (`Rp.`, `$`, `US$`, `€`, `£`, `¥`, `₩`, `RM`, dll.), persen (`25%`), suhu (`36,5°C`), waktu (`08:30 WIB`), satuan (`GB`, `Mbps`, `km/jam`), dan simbol menjadi pelafalan Bahasa Indonesia natural tanpa perlu menormalisasi manual.
   - Otomatis mendeteksi kata serapan/Inggris & akronim (`file`, `one-shot`, `upload`, `cloud`, `MCP`, `API`, ditambah 126k+ kata CMUdict + kamus kustom `data/pronunciation_dict.json`) agar dilafalkan sesuai bahasa aslinya.
@@ -141,10 +145,11 @@ Gunakan bundel siap pakai di `antigravity-plugin/chatterbox-tts/` atau salin `da
 
 Tools MCP tersedia:
 - `tts_configure`, `tts_get_config` — update dinamis `BASE_URL` & `API_KEY` tanpa restart IDE
-- `tts_health`, `tts_list_models_and_speakers`, `tts_list_emotions`
-- `tts_indonesian` — sintesis Bahasa Indonesia (`grandhigh/Chatterbox-TTS-Indonesian`)
+- `tts_health`, `tts_list_models_and_speakers`, `tts_list_emotions`, `tts_preview_normalize`
+- `tts_indonesian` — sintesis Bahasa Indonesia (`grandhigh/Chatterbox-TTS-Indonesian`) + auto normalisasi + paralinguistik + auto LAION Humaneness-VC
 - `tts_synthesize` — sintesis Bahasa Indonesia, Inggris, atau 23 bahasa multilingual
 - `tts_register_voice`, `tts_voice_clone`, `tts_delete_voice` — voice cloning zero-shot & profil tersimpan
+- `tts_voice_convert` — expressive Speech-to-Speech Voice Conversion (LAION Humaneness-VC + Best-of-N)
 
 ---
 

@@ -23,6 +23,7 @@ from app.core.model_manager import (
     ModelManager,
     QueueFullError,
     SynthesisResult,
+    VoiceConvertResult,
 )
 from app.schemas import (
     AudioFormat,
@@ -30,6 +31,7 @@ from app.schemas import (
     OpenAISpeechRequest,
     SynthesizeRequest,
     VoiceCloneJSONRequest,
+    VoiceConvertJSONRequest,
 )
 
 router = APIRouter(tags=["Text-to-Speech"], dependencies=[Depends(require_api_key)])
@@ -65,6 +67,37 @@ def _build_audio_response(
     }
     if result.emotion:
         headers["X-TTS-Emotion"] = result.emotion
+    remaining = getattr(request.state, "rate_limit_remaining", None)
+    if remaining is not None:
+        headers["X-RateLimit-Remaining"] = str(remaining)
+    return Response(content=audio_bytes, media_type=mime, headers=headers)
+
+
+def _build_vc_response(
+    request: Request,
+    result: VoiceConvertResult,
+    fmt: str,
+) -> Response:
+    audio_bytes, mime = encode_audio(result.wav, result.sample_rate, fmt=fmt)
+    headers = {
+        "Content-Disposition": f'inline; filename="converted.{fmt}"',
+        "X-TTS-Model": "humaneness_vc",
+        "X-TTS-Model-Repo": result.model_id,
+        "X-TTS-Voice": result.target_voice,
+        "X-TTS-Sample-Rate": str(result.sample_rate),
+        "X-TTS-Latency-Ms": str(result.elapsed_ms),
+        "X-TTS-Models-Used": "humaneness_vc",
+        "X-VC-Candidates": str(result.candidates),
+        "X-VC-Winner-Index": str(result.winner_index),
+    }
+    if result.emotion:
+        headers["X-TTS-Emotion"] = result.emotion
+    if result.candidate_scores and 0 <= result.winner_index < len(result.candidate_scores):
+        win = result.candidate_scores[result.winner_index]
+        if "selection_reward" in win:
+            headers["X-VC-Reward"] = str(win["selection_reward"])
+        if "target_camp_cosine" in win:
+            headers["X-VC-Speaker-Cosine"] = str(win["target_camp_cosine"])
     remaining = getattr(request.state, "rate_limit_remaining", None)
     if remaining is not None:
         headers["X-RateLimit-Remaining"] = str(remaining)
@@ -161,6 +194,8 @@ async def synthesize_unified(
             normalize_text=payload.normalize_text,
             pronounce_foreign=payload.pronounce_foreign,
             code_switch=payload.code_switch,
+            expressive_vc=payload.expressive_vc,
+            vc_candidates=payload.vc_candidates,
         )
         return _build_audio_response(request, result, payload.response_format)
     except Exception as exc:
@@ -190,6 +225,8 @@ async def synthesize_indonesian(
             normalize_text=payload.normalize_text,
             pronounce_foreign=payload.pronounce_foreign,
             code_switch=payload.code_switch,
+            expressive_vc=payload.expressive_vc,
+            vc_candidates=payload.vc_candidates,
         )
         return _build_audio_response(request, result, payload.response_format)
     except Exception as exc:
@@ -239,6 +276,8 @@ async def synthesize_voice_clone_json(
                 normalize_text=payload.normalize_text,
                 pronounce_foreign=payload.pronounce_foreign,
                 code_switch=payload.code_switch,
+                expressive_vc=payload.expressive_vc,
+                vc_candidates=payload.vc_candidates,
             )
             return _build_audio_response(request, result, payload.response_format)
 
@@ -268,6 +307,8 @@ async def synthesize_voice_clone_json(
             normalize_text=payload.normalize_text,
             pronounce_foreign=payload.pronounce_foreign,
             code_switch=payload.code_switch,
+            expressive_vc=payload.expressive_vc,
+            vc_candidates=payload.vc_candidates,
         )
         return _build_audio_response(request, result, payload.response_format)
     except Exception as exc:
@@ -295,6 +336,8 @@ async def synthesize_voice_clone_upload(
     normalize_text: Optional[bool] = Form(default=None),
     pronounce_foreign: Optional[bool] = Form(default=None),
     code_switch: Optional[bool] = Form(default=None),
+    expressive_vc: Optional[bool] = Form(default=None),
+    vc_candidates: Optional[int] = Form(default=None, ge=1, le=16),
     settings: Settings = Depends(get_app_settings),
     manager: ModelManager = Depends(get_model_manager),
 ) -> Response:
@@ -327,6 +370,8 @@ async def synthesize_voice_clone_upload(
             normalize_text=normalize_text,
             pronounce_foreign=pronounce_foreign,
             code_switch=code_switch,
+            expressive_vc=expressive_vc,
+            vc_candidates=vc_candidates,
         )
         return _build_audio_response(request, result, response_format)
     except Exception as exc:
@@ -358,7 +403,145 @@ async def openai_audio_speech(
             normalize_text=payload.normalize_text,
             pronounce_foreign=payload.pronounce_foreign,
             code_switch=payload.code_switch,
+            expressive_vc=payload.expressive_vc,
+            vc_candidates=payload.vc_candidates,
         )
         return _build_audio_response(request, result, payload.response_format)
+    except Exception as exc:
+        raise _map_inference_error(exc) from exc
+
+
+@router.post(
+    "/v1/vc/convert",
+    tags=["Voice Conversion"],
+    summary="Expressive speech-to-speech voice conversion via LAION Humaneness Voice Converter (JSON)",
+)
+async def convert_voice_json(
+    request: Request,
+    payload: VoiceConvertJSONRequest,
+    settings: Settings = Depends(get_app_settings),
+    manager: ModelManager = Depends(get_model_manager),
+) -> Response:
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    try:
+        if payload.source_audio_base64:
+            src_bytes = decode_base64_audio(payload.source_audio_base64, max_bytes=max_bytes)
+        else:
+            assert payload.source_audio_url is not None
+            src_bytes = await fetch_url_audio(payload.source_audio_url, max_bytes=max_bytes)
+
+        src_wav, src_sr, _ = load_and_normalize_reference_audio(
+            src_bytes,
+            min_seconds=0.3,
+            max_seconds=max(settings.max_ref_audio_seconds, 120.0),
+        )
+
+        target_wav = None
+        target_sr = None
+        if not payload.target_voice_id:
+            if payload.target_audio_base64:
+                tgt_bytes = decode_base64_audio(payload.target_audio_base64, max_bytes=max_bytes)
+            else:
+                assert payload.target_audio_url is not None
+                tgt_bytes = await fetch_url_audio(payload.target_audio_url, max_bytes=max_bytes)
+            target_wav, target_sr, _ = load_and_normalize_reference_audio(
+                tgt_bytes,
+                min_seconds=settings.min_ref_audio_seconds,
+                max_seconds=settings.max_ref_audio_seconds,
+            )
+
+        result = await manager.convert_voice(
+            source_wav=src_wav,
+            source_sr=src_sr,
+            target_voice_id=payload.target_voice_id,
+            target_wav=target_wav,
+            target_sr=target_sr,
+            emotion=payload.emotion,
+            intensity=payload.intensity,
+            candidates=payload.candidates,
+            flow_steps=payload.flow_steps,
+            seed=payload.seed,
+        )
+        return _build_vc_response(request, result, payload.response_format)
+    except Exception as exc:
+        raise _map_inference_error(exc) from exc
+
+
+@router.post(
+    "/v1/vc/convert/upload",
+    tags=["Voice Conversion"],
+    summary="Expressive speech-to-speech voice conversion via multipart file upload (LAION Humaneness-VC)",
+)
+async def convert_voice_upload(
+    request: Request,
+    source_audio: UploadFile = File(
+        ..., description="Source expressive audio clip (speech, laugh, cry, whisper, shout, etc.)."
+    ),
+    target_voice_id: Optional[str] = Form(
+        default=None, description="Registered voice_id or name (e.g. 'bram', 'cahaya')."
+    ),
+    target_audio: Optional[UploadFile] = File(
+        default=None, description="Optional one-shot target speaker reference audio."
+    ),
+    emotion: Optional[str] = Form(
+        default=None, description="Optional emotion steering preset (omit to preserve source emotion)."
+    ),
+    intensity: Optional[str] = Form(default=None),
+    candidates: int = Form(default=1, ge=1, le=16),
+    flow_steps: int = Form(default=10, ge=1, le=50),
+    seed: int = Form(default=20261011),
+    response_format: AudioFormat = Form(default="wav"),
+    settings: Settings = Depends(get_app_settings),
+    manager: ModelManager = Depends(get_model_manager),
+) -> Response:
+    if bool(target_voice_id) == (target_audio is not None):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Provide exactly one of 'target_voice_id' or 'target_audio'.",
+        )
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    src_bytes = await source_audio.read(max_bytes + 1)
+    if len(src_bytes) > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Source audio exceeds maximum limit of {settings.max_upload_mb} MB.",
+        )
+
+    target_wav = None
+    target_sr = None
+    try:
+        src_wav, src_sr, _ = load_and_normalize_reference_audio(
+            src_bytes,
+            min_seconds=0.3,
+            max_seconds=max(settings.max_ref_audio_seconds, 120.0),
+        )
+        if target_audio is not None:
+            tgt_bytes = await target_audio.read(max_bytes + 1)
+            if len(tgt_bytes) > max_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail=f"Target audio exceeds maximum limit of {settings.max_upload_mb} MB.",
+                )
+            target_wav, target_sr, _ = load_and_normalize_reference_audio(
+                tgt_bytes,
+                min_seconds=settings.min_ref_audio_seconds,
+                max_seconds=settings.max_ref_audio_seconds,
+            )
+
+        result = await manager.convert_voice(
+            source_wav=src_wav,
+            source_sr=src_sr,
+            target_voice_id=target_voice_id,
+            target_wav=target_wav,
+            target_sr=target_sr,
+            emotion=emotion,
+            intensity=intensity,
+            candidates=candidates,
+            flow_steps=flow_steps,
+            seed=seed,
+        )
+        return _build_vc_response(request, result, response_format)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise _map_inference_error(exc) from exc

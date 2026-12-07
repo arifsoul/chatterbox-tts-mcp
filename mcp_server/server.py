@@ -219,6 +219,10 @@ def _save_audio_result(
         "emotion": resp.headers.get("X-TTS-Emotion"),
         "normalized": resp.headers.get("X-TTS-Normalized"),
         "models_used": resp.headers.get("X-TTS-Models-Used"),
+        "vc_candidates": resp.headers.get("X-VC-Candidates"),
+        "vc_winner_index": resp.headers.get("X-VC-Winner-Index"),
+        "vc_reward": resp.headers.get("X-VC-Reward"),
+        "vc_speaker_cosine": resp.headers.get("X-VC-Speaker-Cosine"),
     }
     if return_base64:
         result["audio_base64"] = base64.b64encode(resp.content).decode("ascii")
@@ -230,7 +234,8 @@ mcp = _MCPServer(
     instructions=(
         "MCP wrapper for Chatterbox-TTS Indonesian Production API "
         "(`grandhigh/Chatterbox-TTS-Indonesian`, English `ResembleAI/chatterbox`, 23-Language Multilingual, "
-        "`ResembleAI/chatterbox-turbo` native paralinguistics, and Zero-Shot/Profile Voice Cloning without needing transcripts).\n"
+        "`ResembleAI/chatterbox-turbo` native paralinguistics, `laion/Humaneness-Voice-Converter` 40k-RL seamless emotion & voice conversion, "
+        "and Zero-Shot/Profile Voice Cloning without needing transcripts).\n"
         "KEY CAPABILITIES:\n"
         "1. Dynamic Connection: Call `tts_configure(base_url, api_key)` anytime to update Colab ngrok URL/key without restarting.\n"
         "2. Automatic Indonesian Text Normalization (ON by default — pass raw text directly, do NOT spell out numbers manually!): "
@@ -241,13 +246,15 @@ mcp = _MCPServer(
         "3. Hybrid Multi-Model Code-Switching: 1-3 word loanwords stay smooth on the Indonesian model via phonetic respelling; "
         "full English sentences (>=4 words) or explicit inline tags (`[en]...[/en]`, `[ja]...[/ja]`, `[ar]...[/ar]`, `[lang:fr]...[/lang]`) "
         "automatically switch to the native language model using the SAME cloned voice.\n"
-        "4. 40+ Emotion Modifiers & Native Paralinguistic Sound Events (`ChatterboxTurboTTS`): "
+        "4. Seamless Emotion Expression (LAION Humaneness Voice Converter) & Native Paralinguistic Sound Events (`ChatterboxTurboTTS`): "
+        "Emotional TTS segments (`[senang]`, `[sedih:high]`, `[marah]`, `[berteriak]`, `[menangis]`, `[berbisik]`, `[ramah]`, `[/]` to reset) "
+        "are AUTOMATICALLY refined by LAION's 40k-RL score-conditioned S3Gen + Ears Medium 99-attribute predictor (`expressive_vc=None` = auto, `True` = force on all speech, `False` = off; `vc_candidates=1|4|8|16` for Best-of-N). "
         "Embed real vocal sound events rendered in the exact cloned voice: `[tawa]`/`[laugh]`, `[terkekeh]`/`[chuckle]`, "
         "`[hela_napas]`/`[sigh]`, `[terkesiap]`/`[gasp]`, `[isak]`/`[sesenggukan]`/`[sniff]`, `[batuk]`/`[cough]`, "
-        "`[mengerang]`/`[groan]`, `[ssst]`/`[shush]`, `[berdehem]`/`[clear throat]`. "
-        "Combine with speech emotion/style modifiers (`[senang]`, `[sedih:high]`, `[marah]`, `[berteriak]`, `[menangis]`, `[berbisik]`, `[ramah]`, `[/]` to reset) "
-        "or direct `exaggeration` (0.0-2.0) & `cfg_weight` (0.0-1.0). Call `tts_list_emotions` to see the full catalog.\n"
-        "5. Voice Cloning: Pass `voice_id` (or voice name like `'bram'`, `'cahaya'`) OR one-shot `ref_audio_path` to `tts_voice_clone`."
+        "`[mengerang]`/`[groan]`, `[ssst]`/`[shush]`, `[berdehem]`/`[clear throat]`. Call `tts_list_emotions` for the full catalog.\n"
+        "5. Voice Cloning & Expressive Speech-to-Speech Voice Conversion: "
+        "Use `tts_voice_clone` with `voice_id` (or voice name e.g. `'bram'`, `'cahaya'`) OR one-shot `ref_audio_path`. "
+        "Use `tts_voice_convert` to convert ANY expressive human recording (laughing, crying, whispering, shouting, acting) into a target voice while seamlessly preserving all source humaneness/emotion (with optional `emotion` steering and Best-of-N `candidates=4|8|16`)."
     ),
 )
 
@@ -425,6 +432,8 @@ def tts_indonesian(
     normalize_text: Optional[bool] = None,
     pronounce_foreign: Optional[bool] = None,
     code_switch: Optional[bool] = None,
+    expressive_vc: Optional[bool] = None,
+    vc_candidates: Optional[int] = None,
     output_path: Optional[str] = None,
     return_base64: bool = False,
     base_url: Optional[str] = None,
@@ -435,8 +444,8 @@ def tts_indonesian(
     Pass raw text directly (no manual number/currency spelling needed): auto-normalizes numbers,
     currencies (Rp./$/€/etc.), percentages, units, and English loanwords/acronyms.
     Supports `voice_id`/name, `exaggeration`/`cfg_weight`, `emotion`/`intensity`, inline `[emotion]` tags
-    (e.g. `[berteriak]`, `[menangis]`, `[berbisik]`, `[/]`), native paralinguistic sound events
-    (`[tawa]`, `[terkekeh]`, `[hela_napas]`, `[terkesiap]`, `[isak]`, `[batuk]`, `[mengerang]`, `[ssst]`, `[berdehem]`),
+    (auto-refined via LAION Humaneness Voice Converter when `expressive_vc=None`/`True`; set `vc_candidates=4` for Best-of-4),
+    native paralinguistic sound events (`[tawa]`, `[terkekeh]`, `[hela_napas]`, `[terkesiap]`, `[isak]`, `[batuk]`, `[mengerang]`, `[ssst]`, `[berdehem]`),
     and hybrid bilingual `[en]...[/en]` / auto code-switching.
     """
     client, should_close, headers = _get_client(base_url, api_key)
@@ -464,6 +473,10 @@ def tts_indonesian(
             payload["pronounce_foreign"] = pronounce_foreign
         if code_switch is not None:
             payload["code_switch"] = code_switch
+        if expressive_vc is not None:
+            payload["expressive_vc"] = expressive_vc
+        if vc_candidates is not None:
+            payload["vc_candidates"] = vc_candidates
 
         resp = client.post("/v1/tts/indonesian", headers=headers, json=payload)
         return _save_audio_result(
@@ -489,6 +502,8 @@ def tts_synthesize(
     normalize_text: Optional[bool] = None,
     pronounce_foreign: Optional[bool] = None,
     code_switch: Optional[bool] = None,
+    expressive_vc: Optional[bool] = None,
+    vc_candidates: Optional[int] = None,
     output_path: Optional[str] = None,
     return_base64: bool = False,
     base_url: Optional[str] = None,
@@ -497,7 +512,7 @@ def tts_synthesize(
     """
     Synthesize speech in Bahasa Indonesia (`id`), English (`en`), or 23 Multilingual languages
     (`ar`, `de`, `es`, `fr`, `hi`, `it`, `ja`, `ko`, `ms`, `pt`, `ru`, `zh`, etc.) with optional
-    registered `voice` profile, `exaggeration`, `cfg_weight`, and `emotion` presets.
+    registered `voice` profile, `exaggeration`, `cfg_weight`, `emotion` presets, and LAION Humaneness-VC refinement (`expressive_vc`, `vc_candidates`).
     """
     client, should_close, headers = _get_client(base_url, api_key)
     try:
@@ -524,6 +539,10 @@ def tts_synthesize(
             payload["pronounce_foreign"] = pronounce_foreign
         if code_switch is not None:
             payload["code_switch"] = code_switch
+        if expressive_vc is not None:
+            payload["expressive_vc"] = expressive_vc
+        if vc_candidates is not None:
+            payload["vc_candidates"] = vc_candidates
 
         resp = client.post("/v1/tts/synthesize", headers=headers, json=payload)
         return _save_audio_result(
@@ -594,6 +613,8 @@ def tts_voice_clone(
     normalize_text: Optional[bool] = None,
     pronounce_foreign: Optional[bool] = None,
     code_switch: Optional[bool] = None,
+    expressive_vc: Optional[bool] = None,
+    vc_candidates: Optional[int] = None,
     output_path: Optional[str] = None,
     return_base64: bool = False,
     base_url: Optional[str] = None,
@@ -603,7 +624,7 @@ def tts_voice_clone(
     Synthesize speech using Chatterbox Zero-Shot or Profile Voice Cloning (default Bahasa Indonesia).
     Provide EITHER `voice_id` (registered ID or voice name e.g. 'bram', 'cahaya') OR `ref_audio_path` (one-shot local audio file).
     Supports raw numbers/currencies (`Rp. 150.000`, `$10`, `25%`), auto foreign loanword pronunciation,
-    hybrid bilingual `[en]...[/en]` / auto code-switching, inline `[emotion]` modifiers (`[berteriak]`, `[menangis]`, `[berbisik]`),
+    hybrid bilingual `[en]...[/en]` / auto code-switching, inline `[emotion]` modifiers (auto-refined seamlessly via LAION Humaneness Voice Converter; control with `expressive_vc` & `vc_candidates`),
     and real cloned-voice paralinguistic sound events (`[tawa]`, `[terkekeh]`, `[hela_napas]`, `[terkesiap]`, `[isak]`, `[batuk]`, `[mengerang]`, `[ssst]`, `[berdehem]`).
     """
     if bool(voice_id) == bool(ref_audio_path):
@@ -634,6 +655,10 @@ def tts_voice_clone(
                 payload["pronounce_foreign"] = pronounce_foreign
             if code_switch is not None:
                 payload["code_switch"] = code_switch
+            if expressive_vc is not None:
+                payload["expressive_vc"] = expressive_vc
+            if vc_candidates is not None:
+                payload["vc_candidates"] = vc_candidates
             resp = client.post("/v1/tts/voice-clone", headers=headers, json=payload)
         else:
             assert ref_audio_path is not None
@@ -661,6 +686,10 @@ def tts_voice_clone(
                 form["pronounce_foreign"] = "true" if pronounce_foreign else "false"
             if code_switch is not None:
                 form["code_switch"] = "true" if code_switch else "false"
+            if expressive_vc is not None:
+                form["expressive_vc"] = "true" if expressive_vc else "false"
+            if vc_candidates is not None:
+                form["vc_candidates"] = str(vc_candidates)
             with open(audio_file, "rb") as fh:
                 resp = client.post(
                     "/v1/tts/voice-clone/upload",
@@ -670,6 +699,83 @@ def tts_voice_clone(
                 )
         return _save_audio_result(
             resp, output_path=output_path, prefix="chatterbox_clone", fmt=response_format, return_base64=return_base64
+        )
+    finally:
+        if should_close:
+            client.close()
+
+
+@mcp.tool()
+def tts_voice_convert(
+    source_audio_path: str,
+    target_voice_id: Optional[str] = None,
+    target_audio_path: Optional[str] = None,
+    emotion: Optional[str] = None,
+    intensity: Optional[Literal["low", "medium", "high"]] = None,
+    candidates: int = 1,
+    flow_steps: int = 10,
+    seed: int = 20261011,
+    response_format: Literal["wav", "mp3", "ogg", "opus", "flac", "pcm"] = "wav",
+    output_path: Optional[str] = None,
+    return_base64: bool = False,
+    base_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Expressive Speech-to-Speech Voice Conversion powered by LAION Humaneness Voice Converter
+    (`laion/Humaneness-Voice-Converter`).
+    Converts any expressive source audio (natural speech, laughter, crying, whispering, shouting, acting)
+    into the target speaker's voice while seamlessly preserving emotion, cadence, and humaneness.
+    Provide EITHER `target_voice_id` (registered ID or name e.g. 'bram', 'cahaya') OR `target_audio_path`.
+    Optionally set `emotion`/`intensity` to steer 99-dim emotion scores, and `candidates=4` (or 8/16)
+    for LAION Best-of-N reward ranking.
+    """
+    if bool(target_voice_id) == bool(target_audio_path):
+        raise ValueError("Provide exactly one of 'target_voice_id' or 'target_audio_path'.")
+
+    src_file = Path(source_audio_path).expanduser().resolve()
+    if not src_file.exists():
+        raise FileNotFoundError(f"Source audio file not found: {src_file}")
+
+    client, should_close, headers = _get_client(base_url, api_key)
+    try:
+        form: Dict[str, str] = {
+            "candidates": str(candidates),
+            "flow_steps": str(flow_steps),
+            "seed": str(seed),
+            "response_format": response_format,
+        }
+        if target_voice_id:
+            form["target_voice_id"] = target_voice_id
+        if emotion:
+            form["emotion"] = emotion
+        if intensity:
+            form["intensity"] = intensity
+
+        if target_audio_path:
+            tgt_file = Path(target_audio_path).expanduser().resolve()
+            if not tgt_file.exists():
+                raise FileNotFoundError(f"Target audio file not found: {tgt_file}")
+            with open(src_file, "rb") as f_src, open(tgt_file, "rb") as f_tgt:
+                resp = client.post(
+                    "/v1/vc/convert/upload",
+                    headers=headers,
+                    data=form,
+                    files={
+                        "source_audio": (src_file.name, f_src, "application/octet-stream"),
+                        "target_audio": (tgt_file.name, f_tgt, "application/octet-stream"),
+                    },
+                )
+        else:
+            with open(src_file, "rb") as f_src:
+                resp = client.post(
+                    "/v1/vc/convert/upload",
+                    headers=headers,
+                    data=form,
+                    files={"source_audio": (src_file.name, f_src, "application/octet-stream")},
+                )
+        return _save_audio_result(
+            resp, output_path=output_path, prefix="humaneness_vc", fmt=response_format, return_base64=return_base64
         )
     finally:
         if should_close:

@@ -62,8 +62,9 @@ def test_mcp_tools_end_to_end(mcp_env: Path):
     assert health["backend"] == "mock"
 
     catalog = mcp_mod.tts_list_models_and_speakers()
-    assert len(catalog["models"]) == 4
+    assert len(catalog["models"]) == 5
     assert any(m["id"] == "chatterbox-turbo" for m in catalog["models"])
+    assert any(m["id"] == "laion-humaneness-vc" for m in catalog["models"])
     assert "indonesian_speaker" in catalog["speakers"]["builtin"]
 
     emotions = mcp_mod.tts_list_emotions()
@@ -114,6 +115,20 @@ def test_mcp_tools_end_to_end(mcp_env: Path):
     )
     assert Path(out_clone_oneshot["saved_path"]).exists()
     assert out_clone_oneshot["voice"] == "oneshot_clone"
+
+    out_vc = mcp_mod.tts_voice_convert(
+        source_audio_path=str(ref_wav),
+        target_voice_id=voice_id,
+        emotion="sedih",
+        intensity="high",
+        candidates=4,
+        response_format="wav",
+    )
+    assert Path(out_vc["saved_path"]).exists()
+    assert out_vc["model"] == "humaneness_vc"
+    assert out_vc["voice"] == voice_id
+    assert out_vc["vc_candidates"] == "4"
+    assert out_vc["emotion"] == "sad:high"
 
     deleted = mcp_mod.tts_delete_voice(voice_id)
     assert deleted["deleted"] is True

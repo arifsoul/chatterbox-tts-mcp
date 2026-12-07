@@ -106,7 +106,8 @@ def test_api_paralinguistics_end_to_end(tmp_path: Path):
             },
         )
         assert r_tts.status_code == 200
-        assert r_tts.headers.get("X-TTS-Models-Used") == "indonesian,turbo"
+        models_used = set((r_tts.headers.get("X-TTS-Models-Used") or "").split(","))
+        assert {"indonesian", "turbo", "humaneness_vc"}.issubset(models_used)
         assert "laugh" in (r_tts.headers.get("X-TTS-Emotion") or "")
         assert "sniff" in (r_tts.headers.get("X-TTS-Emotion") or "")
         assert len(r_tts.content) > 2000

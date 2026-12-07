@@ -1,6 +1,6 @@
 # Antigravity Local Plugin: `chatterbox-tts`
 
-Bundel lengkap **MCP Server + Skill** untuk menghubungkan Antigravity lokal di laptop Anda ke server GPU **Chatterbox-TTS Bahasa Indonesia** (`grandhigh/Chatterbox-TTS-Indonesian`) di Google Colab — mendukung `BASE_URL` (ngrok) & `API_KEY` dinamis langsung dari chat tanpa restart Antigravity, normalisasi otomatis angka/mata uang (`Rp.`, `$`, `%`, dll.) & kata serapan Inggris, *hybrid bilingual code-switching* (`[en]...[/en]`), voice cloning zero-shot/profile, serta 40+ emosi & suara paralinguistik nyata (`[tawa]`, `[isak]`, `[hela_napas]`, `[terkesiap]`, `[batuk]`, `[berteriak]`, `[berbisik]`).
+Bundel lengkap **MCP Server + Skill** untuk menghubungkan Antigravity lokal di laptop Anda ke server GPU **Chatterbox-TTS Bahasa Indonesia** (`grandhigh/Chatterbox-TTS-Indonesian`) di Google Colab — mendukung `BASE_URL` (ngrok) & `API_KEY` dinamis langsung dari chat tanpa restart Antigravity, normalisasi otomatis angka/mata uang (`Rp.`, `$`, `%`, dll.) & kata serapan Inggris, *hybrid bilingual code-switching* (`[en]...[/en]`), voice cloning zero-shot/profile, 40+ emosi & suara paralinguistik nyata (`[tawa]`, `[isak]`, `[hela_napas]`, `[terkesiap]`, `[batuk]`, `[berteriak]`, `[berbisik]`), serta **LAION Humaneness Voice Converter** (`laion/Humaneness-Voice-Converter`) untuk penyempurnaan emosi seamless dan *Expressive Speech-to-Speech Voice Conversion* (`tts_voice_convert` + Best-of-N).
 
 ## Cara Pasang di Laptop Lokal (3 Langkah)
 

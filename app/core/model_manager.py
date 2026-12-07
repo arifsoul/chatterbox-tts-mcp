@@ -30,6 +30,11 @@ from app.core.audio import (
     trim_and_clean_event_audio,
 )
 from app.core.emotions import parse_tagged_segments, resolve_emotion_params
+from app.core.humaneness_vc import (
+    HUMANENESS_VC_FILES,
+    HumanenessVoiceConverter,
+    _MockHumanenessVC,
+)
 from app.core.paralinguistics import split_paralinguistic_events
 from app.core.text_chunker import split_text_chunks
 from app.core.text_normalizer import (
@@ -184,6 +189,19 @@ class SynthesisResult:
     text_normalized: bool = False
 
 
+@dataclass
+class VoiceConvertResult:
+    wav: np.ndarray
+    sample_rate: int
+    model_id: str
+    target_voice: str
+    emotion: Optional[str]
+    candidates: int
+    winner_index: int
+    candidate_scores: List[Dict[str, float]]
+    elapsed_ms: float
+
+
 class _MockChatterboxModel:
     """Deterministic lightweight mock for CI/unit testing without downloading weights."""
 
@@ -292,6 +310,7 @@ class ModelManager:
         }
 
         self._models: "OrderedDict[str, _LoadedModelEntry]" = OrderedDict()
+        self._humaneness_vc: Optional[Any] = None
         self._load_lock = threading.RLock()
         self._infer_lock = threading.Lock()
 
@@ -353,7 +372,10 @@ class ModelManager:
     @property
     def loaded_models(self) -> List[str]:
         with self._load_lock:
-            return list(self._models.keys())
+            names = list(self._models.keys())
+            if self._humaneness_vc is not None:
+                names.append("humaneness_vc")
+            return names
 
     def _evict_if_needed(self, incoming_key: str) -> None:
         while len(self._models) >= self.max_loaded_models and incoming_key not in self._models:
@@ -439,6 +461,41 @@ class ModelManager:
             )
         return turbo_dir
 
+    def _ensure_humaneness_vc_dir(self) -> Path:
+        hvc_dir = self.settings.models_dir / "humaneness-vc"
+        for fname in HUMANENESS_VC_FILES:
+            _ensure_hf_file_flat(
+                repo_id=self.settings.humaneness_vc_model_id,
+                filename=fname,
+                local_dir=hvc_dir,
+                token=self.settings.hf_token,
+                min_bytes=2,
+            )
+        return hvc_dir
+
+    def _get_humaneness_vc(self) -> Any:
+        with self._load_lock:
+            if self._humaneness_vc is not None:
+                return self._humaneness_vc
+            t0 = time.perf_counter()
+            if self.settings.engine_backend == "mock":
+                logger.info("Loading MOCK LAION Humaneness Voice Converter")
+                self._humaneness_vc = _MockHumanenessVC()
+            else:
+                hvc_dir = self._ensure_humaneness_vc_dir()
+                self._humaneness_vc = HumanenessVoiceConverter(
+                    model_dir=hvc_dir,
+                    device=self.resolved_device,
+                )
+            elapsed = (time.perf_counter() - t0) * 1000.0
+            logger.info(
+                "Loaded LAION Humaneness-VC (%s) on %s in %.1f ms",
+                self.settings.humaneness_vc_model_id,
+                self.resolved_device,
+                elapsed,
+            )
+            return self._humaneness_vc
+
     def _load_real_chatterbox_model(self, model_key: str) -> Any:
         from safetensors.torch import load_file
 
@@ -516,6 +573,7 @@ class ModelManager:
     def unload_all(self) -> None:
         with self._load_lock:
             self._models.clear()
+            self._humaneness_vc = None
             self.voice_store.clear_conds_cache()
             gc.collect()
             if torch.cuda.is_available():
@@ -792,6 +850,8 @@ class ModelManager:
         normalize_text: Optional[bool] = None,
         pronounce_foreign: Optional[bool] = None,
         code_switch: Optional[bool] = None,
+        expressive_vc: Optional[bool] = None,
+        vc_candidates: Optional[int] = None,
     ) -> Tuple[np.ndarray, int, int, float, float, Optional[str], List[str], bool]:
         primary_sr = int(entry.model.sr)
         extra = dict(gen_kwargs or {})
@@ -828,6 +888,34 @@ class ModelManager:
         )
         use_switch = self.settings.auto_code_switch if code_switch is None else bool(code_switch)
         use_para = self.settings.auto_paralinguistics
+        vc_mode = self.settings.expressive_vc_mode
+        eff_vc_candidates = (
+            max(1, min(16, int(vc_candidates)))
+            if vc_candidates is not None
+            else int(self.settings.expressive_vc_candidates)
+        )
+        hvc_target_audio: Optional[Tuple[np.ndarray, int, Optional[str]]] = None
+
+        def _resolve_hvc_target(fallback_wav: np.ndarray, fallback_sr: int) -> Tuple[np.ndarray, int, Optional[str]]:
+            nonlocal hvc_target_audio
+            if hvc_target_audio is not None:
+                return hvc_target_audio
+            ref_path: Optional[str] = None
+            cache_key: Optional[str] = None
+            if voice_profile is not None:
+                ref_path = voice_profile.audio_path
+                cache_key = f"voice:{voice_profile.voice_id}"
+            elif oneshot_ref_path is not None:
+                ref_path = oneshot_ref_path
+            if ref_path:
+                data, sr = sf.read(str(ref_path), dtype="float32", always_2d=False)
+                arr = np.asarray(data, dtype=np.float32)
+                if arr.ndim > 1:
+                    arr = np.mean(arr, axis=1, dtype=np.float32)
+                hvc_target_audio = (arr, int(sr), cache_key)
+                return hvc_target_audio
+            return fallback_wav, fallback_sr, None
+
         custom_dict = self.pronunciation_dict.get() if (use_norm and use_foreign) else {}
 
         segments = parse_tagged_segments(text, default_emotion=emotion, default_intensity=intensity)
@@ -985,7 +1073,46 @@ class ModelManager:
                                 seg_total_speed = max(0.5, min(2.0, float(speed) * float(em_speed)))
                                 if abs(seg_total_speed - 1.0) >= 1e-3:
                                     wav_np = adjust_speed(wav_np, int(seg_model.sr), seg_total_speed)
-                                wav_np = apply_vocal_expression_effect(wav_np, int(seg_model.sr), em_label)
+
+                                should_refine_vc = (
+                                    True
+                                    if expressive_vc is True
+                                    else (
+                                        False
+                                        if expressive_vc is False
+                                        else (
+                                            True
+                                            if vc_mode == "always"
+                                            else (
+                                                bool(em_label and not em_label.startswith("neutral"))
+                                                if vc_mode == "auto"
+                                                else False
+                                            )
+                                        )
+                                    )
+                                )
+                                if should_refine_vc and len(wav_np) > 0:
+                                    hvc = self._get_humaneness_vc()
+                                    tgt_wav, tgt_sr, tgt_key = _resolve_hvc_target(
+                                        wav_np, int(seg_model.sr)
+                                    )
+                                    vc_out = hvc.convert(
+                                        source_wav=wav_np,
+                                        source_sr=int(seg_model.sr),
+                                        target_wav=tgt_wav,
+                                        target_sr=tgt_sr,
+                                        target_cache_key=tgt_key,
+                                        emotion_label=em_label,
+                                        flow_steps=self.settings.expressive_vc_flow_steps,
+                                        candidates=eff_vc_candidates,
+                                    )
+                                    wav_np = vc_out.wav
+                                    if "humaneness_vc" not in models_used:
+                                        models_used.append("humaneness_vc")
+                                else:
+                                    wav_np = apply_vocal_expression_effect(
+                                        wav_np, int(seg_model.sr), em_label
+                                    )
                                 rendered_pieces.append(("speech", wav_np))
             finally:
                 # Always restore default conditionals on every touched model so voice identity never leaks
@@ -1049,6 +1176,8 @@ class ModelManager:
         normalize_text: Optional[bool] = None,
         pronounce_foreign: Optional[bool] = None,
         code_switch: Optional[bool] = None,
+        expressive_vc: Optional[bool] = None,
+        vc_candidates: Optional[int] = None,
     ) -> SynthesisResult:
         t0 = time.perf_counter()
         model_key, voice_profile, speaker_label, language_used = self.resolve_route(
@@ -1087,6 +1216,8 @@ class ModelManager:
                 normalize_text=normalize_text,
                 pronounce_foreign=pronounce_foreign,
                 code_switch=code_switch,
+                expressive_vc=expressive_vc,
+                vc_candidates=vc_candidates,
             )
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             return SynthesisResult(
@@ -1124,6 +1255,8 @@ class ModelManager:
         normalize_text: Optional[bool] = None,
         pronounce_foreign: Optional[bool] = None,
         code_switch: Optional[bool] = None,
+        expressive_vc: Optional[bool] = None,
+        vc_candidates: Optional[int] = None,
     ) -> SynthesisResult:
         t0 = time.perf_counter()
         model_key, _, _, language_used = self.resolve_route(
@@ -1161,6 +1294,8 @@ class ModelManager:
                     normalize_text=normalize_text,
                     pronounce_foreign=pronounce_foreign,
                     code_switch=code_switch,
+                    expressive_vc=expressive_vc,
+                    vc_candidates=vc_candidates,
                 )
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             return SynthesisResult(
@@ -1177,6 +1312,81 @@ class ModelManager:
                 emotion=used_emotion,
                 models_used=models_used,
                 text_normalized=was_normalized,
+            )
+
+        return await self._run_with_queue(_work)
+
+    async def convert_voice(
+        self,
+        *,
+        source_wav: np.ndarray,
+        source_sr: int,
+        target_voice_id: Optional[str] = None,
+        target_wav: Optional[np.ndarray] = None,
+        target_sr: Optional[int] = None,
+        emotion: Optional[str] = None,
+        intensity: Optional[str] = None,
+        candidates: int = 1,
+        flow_steps: int = 10,
+        seed: int = 20261011,
+    ) -> VoiceConvertResult:
+        """Direct expressive speech-to-speech voice conversion via LAION Humaneness-VC."""
+        t0 = time.perf_counter()
+        target_profile: Optional[VoiceProfile] = None
+        if target_voice_id:
+            target_profile = self.voice_store.get(target_voice_id)
+            if target_profile is None:
+                raise KeyError(f"Target voice profile '{target_voice_id}' not found.")
+        elif target_wav is None or target_sr is None:
+            raise ValueError("Provide either 'target_voice_id' or 'target_wav'/'target_sr'.")
+
+        em_label: Optional[str] = None
+        if emotion:
+            _, _, _, _, em_label = resolve_emotion_params(emotion, intensity)
+
+        def _work() -> VoiceConvertResult:
+            with self._infer_lock:
+                hvc = self._get_humaneness_vc()
+                if target_profile is not None:
+                    data, sr = sf.read(target_profile.audio_path, dtype="float32", always_2d=False)
+                    tgt_arr = np.asarray(data, dtype=np.float32)
+                    if tgt_arr.ndim > 1:
+                        tgt_arr = np.mean(tgt_arr, axis=1, dtype=np.float32)
+                    tgt_sr = int(sr)
+                    cache_key: Optional[str] = f"voice:{target_profile.voice_id}"
+                    target_label = target_profile.voice_id
+                else:
+                    assert target_wav is not None and target_sr is not None
+                    tgt_arr = np.asarray(target_wav, dtype=np.float32)
+                    tgt_sr = int(target_sr)
+                    cache_key = None
+                    target_label = "oneshot_target"
+
+                res = hvc.convert(
+                    source_wav=source_wav,
+                    source_sr=int(source_sr),
+                    target_wav=tgt_arr,
+                    target_sr=tgt_sr,
+                    target_cache_key=cache_key,
+                    emotion_label=em_label,
+                    flow_steps=max(1, min(50, int(flow_steps))),
+                    candidates=max(1, min(16, int(candidates))),
+                    seed=int(seed),
+                )
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            return VoiceConvertResult(
+                wav=res.wav,
+                sample_rate=res.sample_rate,
+                model_id=self.settings.humaneness_vc_model_id,
+                target_voice=target_label,
+                emotion=em_label,
+                candidates=res.candidates,
+                winner_index=res.winner_index,
+                candidate_scores=res.candidate_scores,
+                elapsed_ms=elapsed_ms,
             )
 
         return await self._run_with_queue(_work)
@@ -1229,6 +1439,19 @@ class ModelManager:
                         "clear-throat",
                     ],
                     "loaded": "turbo" in loaded,
+                },
+                {
+                    "id": "laion-humaneness-vc",
+                    "key": "humaneness_vc",
+                    "huggingface_repo": self.settings.humaneness_vc_model_id,
+                    "languages": ["any", "id", "en", "multilingual"],
+                    "capabilities": [
+                        "voice-conversion",
+                        "expressive-emotion-refinement",
+                        "99-score-emotion-steering",
+                        "best-of-n-reward-ranking",
+                    ],
+                    "loaded": "humaneness_vc" in loaded,
                 },
             ]
         }

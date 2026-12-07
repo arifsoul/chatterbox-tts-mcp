@@ -56,6 +56,10 @@ class Settings(BaseSettings):
         default="ResembleAI/chatterbox-turbo",
         alias="TTS_TURBO_MODEL_ID",
     )
+    humaneness_vc_model_id: str = Field(
+        default="laion/Humaneness-Voice-Converter",
+        alias="TTS_HUMANENESS_VC_MODEL_ID",
+    )
 
     # Default Chatterbox generation hyperparameters
     default_exaggeration: float = Field(default=0.5, ge=0.0, le=2.0, alias="TTS_DEFAULT_EXAGGERATION")
@@ -115,6 +119,17 @@ class Settings(BaseSettings):
     auto_pronounce_foreign: bool = Field(default=True, alias="TTS_AUTO_PRONOUNCE_FOREIGN")
     auto_code_switch: bool = Field(default=True, alias="TTS_AUTO_CODE_SWITCH")
     auto_paralinguistics: bool = Field(default=True, alias="TTS_AUTO_PARALINGUISTICS")
+
+    # LAION Humaneness Voice Converter (seamless emotion refinement & expressive S2S VC)
+    expressive_vc_mode: Literal["auto", "always", "off"] = Field(
+        default="auto", alias="TTS_EXPRESSIVE_VC_MODE"
+    )
+    expressive_vc_candidates: int = Field(
+        default=1, ge=1, le=16, alias="TTS_EXPRESSIVE_VC_CANDIDATES"
+    )
+    expressive_vc_flow_steps: int = Field(
+        default=10, ge=1, le=50, alias="TTS_EXPRESSIVE_VC_FLOW_STEPS"
+    )
 
     # Tunnel (Colab Public URL)
     tunnel_provider: Literal["cloudflared", "cloudflared-named", "ngrok", "none"] = (
