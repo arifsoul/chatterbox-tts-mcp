@@ -468,6 +468,19 @@ class ModelManager:
             token=self.settings.hf_token,
         )
 
+    def _ensure_indonesian_anchor(self) -> Optional[Path]:
+        indo_dir = self.settings.models_dir / "chatterbox-indonesian"
+        try:
+            return _ensure_hf_file_flat(
+                repo_id=self.settings.indonesian_model_id,
+                filename=self.settings.indonesian_anchor_filename,
+                local_dir=indo_dir,
+                token=self.settings.hf_token,
+            )
+        except Exception as exc:
+            logger.warning("Could not fetch Indonesian accent anchor WAV: %s", exc)
+            return None
+
     def _ensure_multilingual_model_dir(self) -> Path:
         mtl_dir = self.settings.models_dir / "chatterbox-multilingual"
         for fname in MULTILINGUAL_MODEL_FILES:
@@ -543,6 +556,17 @@ class ModelManager:
                     t3_state = t3_state["model"][0]
                 model.t3.load_state_dict(t3_state)
                 model.t3.to(self.resolved_device).eval()
+
+                # Replace English base conds.pt with a pure native Indonesian anchor WAV
+                # so both default `indonesian_speaker` and T3 phonetic prompting stay 100% Indonesian.
+                anchor_wav = self._ensure_indonesian_anchor()
+                if anchor_wav is not None and anchor_wav.exists():
+                    try:
+                        with torch.no_grad():
+                            model.prepare_conditionals(str(anchor_wav), exaggeration=0.5)
+                        logger.info("Initialized native Indonesian T3 anchor from %s", anchor_wav)
+                    except Exception as exc:
+                        logger.warning("Failed to prepare Indonesian anchor conditionals: %s", exc)
 
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
@@ -862,6 +886,24 @@ class ModelManager:
         else:
             model.conds = self._clone_conds_to_device(entry.default_conds, target_device)
 
+        # Keep native Indonesian T3 phonetic prompt tokens anchored on Indonesian synthesis
+        # while preserving the cloned target speaker's voice embedding (`t3.speaker_emb`) and
+        # full S3Gen timbre (`conds.gen`). Prevents English/bule accent drift on short or giggly clips!
+        if (
+            model_key == "indonesian"
+            and self.settings.indonesian_accent_anchor
+            and (voice_profile is not None or oneshot_ref_path is not None)
+            and hasattr(model, "conds")
+            and hasattr(model.conds, "t3")
+            and hasattr(entry.default_conds, "t3")
+            and getattr(entry.default_conds.t3, "cond_prompt_speech_tokens", None) is not None
+        ):
+            model.conds.t3.cond_prompt_speech_tokens = self._clone_tensor_tree(
+                entry.default_conds.t3.cond_prompt_speech_tokens, target_device
+            )
+            if hasattr(model.conds.t3, "cond_prompt_speech_emb"):
+                model.conds.t3.cond_prompt_speech_emb = None
+
     def _synthesize_segments_sync(
         self,
         *,
@@ -1085,7 +1127,7 @@ class ModelManager:
                                 total_chunks += 1
                                 call_kwargs: Dict[str, Any] = {
                                     "exaggeration": seg_exag,
-                                    "cfg_weight": seg_cfg,
+                                    "cfg_weight": max(0.05, seg_cfg),
                                     "temperature": seg_temp,
                                     "repetition_penalty": rep_pen,
                                     "min_p": min_p,

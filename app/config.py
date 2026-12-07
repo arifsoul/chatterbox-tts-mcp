@@ -48,6 +48,14 @@ class Settings(BaseSettings):
         default="t3_cfg.safetensors",
         alias="TTS_INDONESIAN_CHECKPOINT",
     )
+    indonesian_anchor_filename: str = Field(
+        default="example2.wav",
+        alias="TTS_INDONESIAN_ANCHOR_FILENAME",
+    )
+    indonesian_accent_anchor: bool = Field(
+        default=True,
+        alias="TTS_INDONESIAN_ACCENT_ANCHOR",
+    )
     multilingual_model_id: str = Field(
         default="ResembleAI/chatterbox",
         alias="TTS_MULTILINGUAL_MODEL_ID",
