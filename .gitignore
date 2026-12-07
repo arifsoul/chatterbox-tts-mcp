@@ -1,0 +1,29 @@
+# Secrets & runtime environment
+.env
+data/secrets/
+data/logs/
+data/tmp/
+data/voices/
+chatterbox_colab_launcher.ipynb
+
+# Persistent model weights & HuggingFace cache (stored on Google Drive, never commit weights to git)
+models/
+hf_cache/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# Audio outputs & OS files
+tts_outputs/
+*.wav
+*.mp3
+*.ogg
+*.flac
+.DS_Store
