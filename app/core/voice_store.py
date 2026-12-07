@@ -15,6 +15,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import soundfile as sf
 
+from app.core.voice_analyzer import match_voices_by_query
+
 logger = logging.getLogger(__name__)
 
 
@@ -177,6 +179,53 @@ class VoiceStore:
                 key=lambda p: p.created_at,
                 reverse=True,
             )
+
+    def update(
+        self,
+        voice_id: str,
+        *,
+        name: Optional[str] = None,
+        description: Optional[str] = None,
+        language: Optional[str] = None,
+        default_exaggeration: Optional[float] = None,
+        default_cfg_weight: Optional[float] = None,
+    ) -> Optional[VoiceProfile]:
+        """Update a voice profile's metadata (name, character description, language, defaults)."""
+        with self._lock:
+            profile = self.get(voice_id)
+            if profile is None:
+                return None
+
+            if name is not None and name.strip():
+                profile.name = name.strip()
+            if description is not None:
+                cleaned = description.strip()
+                profile.description = cleaned if cleaned else None
+            if language is not None and language.strip():
+                profile.language = language.strip()
+            if default_exaggeration is not None:
+                profile.default_exaggeration = float(default_exaggeration)
+            if default_cfg_weight is not None:
+                profile.default_cfg_weight = float(default_cfg_weight)
+
+            voice_dir = self.voices_dir / profile.voice_id
+            meta_dict = asdict(profile)
+            meta_dict.pop("audio_path", None)
+            (voice_dir / "metadata.json").write_text(
+                json.dumps(meta_dict, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            self._profiles[profile.voice_id] = profile
+            return profile
+
+    def search(
+        self,
+        query: Optional[str] = None,
+        language: Optional[str] = None,
+    ) -> List[Tuple[VoiceProfile, float, List[str]]]:
+        """Filter and rank registered voices by bilingual ID/EN character query & language."""
+        profiles = self.list_all()
+        return match_voices_by_query(profiles, query=query, language=language)
 
     def delete(self, voice_id: str) -> bool:
         with self._lock:

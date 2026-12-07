@@ -278,19 +278,30 @@ class VoiceProfileResponse(BaseModel):
     duration_seconds: float
     sample_rate: int
     created_at: str
+    match_score: Optional[float] = None
+    matched_traits: Optional[List[str]] = None
 
 
 class VoiceListResponse(BaseModel):
     voices: List[VoiceProfileResponse]
     total: int
+    query: Optional[str] = None
 
 
 class CreateVoiceJSONRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
-    description: Optional[str] = Field(default=None, max_length=500)
+    description: Optional[str] = Field(
+        default=None,
+        max_length=500,
+        description="Voice character description (gender, age, tone, speaking style, e.g. 'warm, deep, calm male narrator').",
+    )
     language: str = Field(default="id")
     default_exaggeration: float = Field(default=0.5, ge=0.0, le=2.0)
     default_cfg_weight: float = Field(default=0.5, ge=0.0, le=1.0)
+    auto_describe: bool = Field(
+        default=True,
+        description="Auto-generate an acoustic timbre character description if `description` is omitted.",
+    )
     ref_audio_base64: Optional[str] = Field(default=None)
     ref_audio_url: Optional[str] = Field(default=None)
 
@@ -301,6 +312,20 @@ class CreateVoiceJSONRequest(BaseModel):
                 "Provide exactly one of 'ref_audio_base64' or 'ref_audio_url'."
             )
         return self
+
+
+class UpdateVoiceRequest(BaseModel):
+    """Update a registered voice profile's name, character description, language, or default controls."""
+
+    name: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    description: Optional[str] = Field(
+        default=None,
+        max_length=500,
+        description="Updated voice character description (tone, gender, age, style, use cases).",
+    )
+    language: Optional[str] = Field(default=None, min_length=1, max_length=50)
+    default_exaggeration: Optional[float] = Field(default=None, ge=0.0, le=2.0)
+    default_cfg_weight: Optional[float] = Field(default=None, ge=0.0, le=1.0)
 
 
 class APIKeyCreateRequest(BaseModel):

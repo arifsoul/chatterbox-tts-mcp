@@ -148,7 +148,7 @@ Tools MCP tersedia:
 - `tts_health`, `tts_list_models_and_speakers`, `tts_list_emotions`, `tts_preview_normalize`
 - `tts_indonesian` — sintesis Bahasa Indonesia (`grandhigh/Chatterbox-TTS-Indonesian`) + auto normalisasi + paralinguistik + auto LAION Humaneness-VC
 - `tts_synthesize` — sintesis Bahasa Indonesia, Inggris, atau 23 bahasa multilingual
-- `tts_register_voice`, `tts_voice_clone`, `tts_delete_voice` — voice cloning zero-shot & profil tersimpan
+- `tts_register_voice`, `tts_list_voices`, `tts_update_voice`, `tts_voice_clone`, `tts_delete_voice` — registrasi sample `.wav` (auto-profile deskripsi karakter jika kosong), pencarian karakter suara bilingual ID/EN (`query`), pembaruan deskripsi karakter, & voice cloning zero-shot/profil tersimpan (plus MCP resource `voices://catalog`)
 - `tts_voice_convert` — expressive Speech-to-Speech Voice Conversion (LAION Humaneness-VC + Best-of-N)
 
 ---

@@ -31,15 +31,22 @@ Use the `chatterbox-tts` MCP tools to synthesize natural Bahasa Indonesia speech
 | Set / update dynamic URL & key | `tts_configure` | `base_url`, `api_key` *(optional if unchanged)* |
 | Inspect active URL & key | `tts_get_config` | *(none)* |
 | Check server / GPU / Drive models | `tts_health` | *(optional `base_url`, `api_key`)* |
-| List models, speakers, & saved voices | `tts_list_models_and_speakers` | *(optional `base_url`, `api_key`)* |
+| List models & built-in speakers | `tts_list_models_and_speakers` | *(optional `base_url`, `api_key`)* |
+| List / search voices by character | `tts_list_voices` | `query` *(optional bilingual ID/EN trait search e.g. `'hangat tenang'`, `'berat'`, `'ceria muda'`, `'storyteller'`)*, `language` *(optional)* |
 | List 40+ emotions & 9 sound events | `tts_list_emotions` | *(optional `base_url`, `api_key`)* |
 | Preview normalization & code-switching | `tts_preview_normalize` | `text`, `language="id"`, `normalize_text`, `pronounce_foreign`, `code_switch` |
 | Bahasa Indonesia TTS | `tts_indonesian` | `text`, `voice_id` *(optional)*, `exaggeration`, `cfg_weight`, `emotion`, `intensity`, `expressive_vc`, `vc_candidates`, `normalize_text`, `pronounce_foreign`, `code_switch`, `response_format`, `speed`, `output_path` |
 | Indonesian / English / 23-lang TTS | `tts_synthesize` | `text`, `language` (`id`/`en`/`ja`/`zh`/etc.), `voice`, `exaggeration`, `cfg_weight`, `emotion`, `expressive_vc`, `vc_candidates`, `normalize_text`, `pronounce_foreign`, `code_switch`, `response_format` |
-| Register reusable cloned voice | `tts_register_voice` | `name`, `ref_audio_path` *(5-15s WAV/MP3/OGG/FLAC/M4A; no transcript needed)*, `language` |
+| Register reusable `.wav` sample voice | `tts_register_voice` | `name`, `ref_audio_path` *(5-15s `.wav`/`.mp3`/`.ogg`/`.flac`/`.m4a`)* or `ref_audio_url`, `description` *(voice character traits; auto-profiled if omitted)*, `language`, `auto_describe=True` |
+| Update voice character description | `tts_update_voice` | `voice_id` *(ID or name)*, `description`, `name`, `language`, `default_exaggeration`, `default_cfg_weight` |
 | Voice cloning (one-shot or profile) | `tts_voice_clone` | `text` + **either** `voice_id` *(ID or voice name like `'bram'`)* **or** `ref_audio_path`, `language="id"`, `exaggeration`, `cfg_weight`, `emotion`, `expressive_vc`, `vc_candidates`, `normalize_text`, `pronounce_foreign`, `code_switch` |
 | Expressive Speech-to-Speech VC | `tts_voice_convert` | `source_audio_path` + **either** `target_voice_id` **or** `target_audio_path`, `emotion` *(optional)*, `intensity`, `candidates` (`1`/`4`/`8`/`16`), `flow_steps` |
 | Delete saved voice profile | `tts_delete_voice` | `voice_id` |
+
+## Voice Registration & Character Discovery Workflow
+
+1. **Before picking a voice**, ALWAYS call `tts_list_voices(query=...)` (or inspect resource `voices://catalog`) to read every voice's `description` and match the user's desired character (e.g. `"suara pria berat tenang"`, `"suara ceria anak muda"`, `"narator berkelas"`, `"suara seram serak"`). Never guess voice names blindly.
+2. **When registering a `.wav` sample**, call `tts_register_voice(name=..., ref_audio_path=..., description=...)` and include a clear character `description` (gender, age, tone, speaking style, ideal use case). If the user doesn't provide a description, `auto_describe=True` automatically profiles pitch/warmth/dynamics from the `.wav`, and you can refine it anytime with `tts_update_voice`.
 
 ## Automatic Text Normalization & Hybrid Code-Switching (ON by default)
 

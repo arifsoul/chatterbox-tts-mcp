@@ -252,11 +252,22 @@ mcp = _MCPServer(
         "Embed real vocal sound events rendered in the exact cloned voice: `[tawa]`/`[laugh]`, `[terkekeh]`/`[chuckle]`, "
         "`[hela_napas]`/`[sigh]`, `[terkesiap]`/`[gasp]`, `[isak]`/`[sesenggukan]`/`[sniff]`, `[batuk]`/`[cough]`, "
         "`[mengerang]`/`[groan]`, `[ssst]`/`[shush]`, `[berdehem]`/`[clear throat]`. Call `tts_list_emotions` for the full catalog.\n"
-        "5. Voice Cloning & Expressive Speech-to-Speech Voice Conversion: "
+        "5. Voice Registration, Character Discovery & Voice Cloning / Conversion: "
+        "Register reusable `.wav` (or `.mp3`/`.ogg`/`.flac`/`.m4a`) voice samples with `tts_register_voice(name, ref_audio_path, description=...)` — "
+        "always include a rich character `description` (gender, age, tone, style, e.g. 'warm, deep, calm male storyteller'); if omitted, the server auto-profiles acoustic timbre (`auto_describe=True`). "
+        "Update any voice's character description anytime via `tts_update_voice`. "
+        "ALWAYS call `tts_list_voices(query=...)` (or read resource `voices://catalog`) BEFORE picking a voice so you understand every registered voice's character from its `description` (supports bilingual ID/EN trait search like 'hangat tenang', 'berat', 'ceria muda', 'storyteller', 'seram'). "
         "Use `tts_voice_clone` with `voice_id` (or voice name e.g. `'bram'`, `'cahaya'`) OR one-shot `ref_audio_path`. "
         "Use `tts_voice_convert` to convert ANY expressive human recording (laughing, crying, whispering, shouting, acting) into a target voice while seamlessly preserving all source humaneness/emotion (with optional `emotion` steering and Best-of-N `candidates=4|8|16`)."
     ),
 )
+
+
+@mcp.resource("voices://catalog")
+def resource_voices_catalog() -> str:
+    """Live catalog of all registered voices with their character descriptions."""
+    data = tts_list_voices()
+    return json.dumps(data, indent=2, ensure_ascii=False)
 
 
 @mcp.tool()
@@ -554,42 +565,142 @@ def tts_synthesize(
 
 
 @mcp.tool()
-def tts_register_voice(
-    name: str,
-    ref_audio_path: str,
-    language: str = "id",
-    description: Optional[str] = None,
-    default_exaggeration: float = 0.5,
-    default_cfg_weight: float = 0.5,
+def tts_list_voices(
+    query: Optional[str] = None,
+    language: Optional[str] = None,
     base_url: Optional[str] = None,
     api_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Register a reusable cloned voice profile from a local 5-15s audio file (WAV/MP3/OGG/FLAC/M4A).
-    Chatterbox-TTS performs zero-shot cloning directly from audio (no transcript needed!).
-    Returns `voice_id` which can be reused across `tts_voice_clone`, `tts_indonesian`, and `tts_synthesize`.
+    List all registered voice profiles along with their character `description`, OR search/rank voices
+    matching a requested voice character in Bahasa Indonesia or English (e.g. `query='hangat ramah'`,
+    `query='suara berat tenang'`, `query='ceria muda'`, `query='storyteller'`, `query='seram serak'`).
+    ALWAYS call this tool before selecting a voice so you know each voice's exact character from its description!
     """
-    audio_file = Path(ref_audio_path).expanduser().resolve()
-    if not audio_file.exists():
-        raise FileNotFoundError(f"Reference audio file not found: {audio_file}")
+    client, should_close, headers = _get_client(base_url, api_key)
+    try:
+        params: Dict[str, str] = {}
+        if query and query.strip():
+            params["query"] = query.strip()
+        if language and language.strip():
+            params["language"] = language.strip()
+        resp = client.get("/v1/voices", headers=headers, params=params)
+        resp.raise_for_status()
+        payload = resp.json()
+        voices = payload.get("voices", [])
+        summary_lines = []
+        for v in voices:
+            desc = v.get("description") or "(no description)"
+            score_txt = f" [score={v['match_score']}]" if v.get("match_score") is not None else ""
+            summary_lines.append(
+                f"- {v.get('name')} ({v.get('voice_id')}, lang={v.get('language')}, {v.get('duration_seconds')}s){score_txt}: {desc}"
+            )
+        payload["character_summary"] = "\n".join(summary_lines)
+        return payload
+    finally:
+        if should_close:
+            client.close()
+
+
+@mcp.tool()
+def tts_register_voice(
+    name: str,
+    ref_audio_path: Optional[str] = None,
+    ref_audio_url: Optional[str] = None,
+    language: str = "id",
+    description: Optional[str] = None,
+    default_exaggeration: float = 0.5,
+    default_cfg_weight: float = 0.5,
+    auto_describe: bool = True,
+    base_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Register a reusable cloned voice profile from a local `.wav` (or `.mp3`/`.ogg`/`.flac`/`.m4a`, 5-15s clean speech)
+    file via `ref_audio_path`, OR a public HTTP(S) `ref_audio_url` (no transcript needed!).
+    Provide a rich `description` of the voice character (e.g. 'pria dewasa, suara berat, hangat, tenang, cocok untuk narator')
+    so MCP can understand and recommend this voice later via `tts_list_voices`.
+    If `description` is omitted and `auto_describe=True`, the server automatically profiles acoustic timbre (pitch, warmth, dynamics).
+    Returns `voice_id` reusable across `tts_voice_clone`, `tts_indonesian`, `tts_synthesize`, and `tts_voice_convert`.
+    """
+    if bool(ref_audio_path) == bool(ref_audio_url):
+        raise ValueError("Provide exactly one of 'ref_audio_path' or 'ref_audio_url'.")
 
     client, should_close, headers = _get_client(base_url, api_key)
     try:
-        data: Dict[str, str] = {
-            "name": name,
-            "language": language,
-            "default_exaggeration": str(default_exaggeration),
-            "default_cfg_weight": str(default_cfg_weight),
-        }
-        if description:
-            data["description"] = description
-        with open(audio_file, "rb") as fh:
-            resp = client.post(
-                "/v1/voices",
-                headers=headers,
-                data=data,
-                files={"ref_audio": (audio_file.name, fh, "application/octet-stream")},
-            )
+        if ref_audio_path:
+            audio_file = Path(ref_audio_path).expanduser().resolve()
+            if not audio_file.exists():
+                raise FileNotFoundError(f"Reference audio file not found: {audio_file}")
+            data: Dict[str, str] = {
+                "name": name,
+                "language": language,
+                "default_exaggeration": str(default_exaggeration),
+                "default_cfg_weight": str(default_cfg_weight),
+                "auto_describe": "true" if auto_describe else "false",
+            }
+            if description and description.strip():
+                data["description"] = description.strip()
+            with open(audio_file, "rb") as fh:
+                resp = client.post(
+                    "/v1/voices",
+                    headers=headers,
+                    data=data,
+                    files={"ref_audio": (audio_file.name, fh, "application/octet-stream")},
+                )
+        else:
+            assert ref_audio_url is not None
+            payload: Dict[str, Any] = {
+                "name": name,
+                "language": language,
+                "default_exaggeration": default_exaggeration,
+                "default_cfg_weight": default_cfg_weight,
+                "auto_describe": auto_describe,
+                "ref_audio_url": ref_audio_url,
+            }
+            if description and description.strip():
+                payload["description"] = description.strip()
+            resp = client.post("/v1/voices/json", headers=headers, json=payload)
+
+        resp.raise_for_status()
+        return resp.json()
+    finally:
+        if should_close:
+            client.close()
+
+
+@mcp.tool()
+def tts_update_voice(
+    voice_id: str,
+    name: Optional[str] = None,
+    description: Optional[str] = None,
+    language: Optional[str] = None,
+    default_exaggeration: Optional[float] = None,
+    default_cfg_weight: Optional[float] = None,
+    base_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Update a registered voice profile's character `description`, `name`, `language`, or default
+    `exaggeration`/`cfg_weight`. Accepts either `voice_id` (e.g. 'voice_3d4b3993b7fc') or voice name (e.g. 'bram').
+    """
+    payload: Dict[str, Any] = {}
+    if name is not None:
+        payload["name"] = name
+    if description is not None:
+        payload["description"] = description
+    if language is not None:
+        payload["language"] = language
+    if default_exaggeration is not None:
+        payload["default_exaggeration"] = default_exaggeration
+    if default_cfg_weight is not None:
+        payload["default_cfg_weight"] = default_cfg_weight
+    if not payload:
+        raise ValueError("Provide at least one field to update (name, description, language, default_exaggeration, default_cfg_weight).")
+
+    client, should_close, headers = _get_client(base_url, api_key)
+    try:
+        resp = client.patch(f"/v1/voices/{voice_id}", headers=headers, json=payload)
         resp.raise_for_status()
         return resp.json()
     finally:
