@@ -325,6 +325,20 @@ def trim_and_clean_event_audio(
     return arr.astype(np.float32)
 
 
+def _active_speech_rms(wav: np.ndarray) -> float:
+    """Compute RMS over active non-silent frames (ignores pauses so speech loudness is accurate)."""
+    arr = np.asarray(wav, dtype=np.float32).reshape(-1)
+    if len(arr) == 0:
+        return 0.0
+    peak = float(np.max(np.abs(arr)))
+    if peak < 1e-6:
+        return 0.0
+    active = arr[np.abs(arr) > peak * 0.08]
+    if len(active) < 64:
+        return float(np.sqrt(np.mean(arr ** 2)))
+    return float(np.sqrt(np.mean(active ** 2)))
+
+
 def match_rms_loudness(
     wav: np.ndarray,
     target_rms: float,
@@ -332,19 +346,108 @@ def match_rms_loudness(
     max_gain: float = 2.2,
     min_gain: float = 0.45,
 ) -> np.ndarray:
-    """Gently match RMS loudness of an inserted vocal event to surrounding speech."""
+    """Gently match active-speech RMS loudness of a chunk/event to surrounding speech."""
     arr = np.asarray(wav, dtype=np.float32)
     if len(arr) == 0 or target_rms <= 1e-5:
         return arr
-    rms = float(np.sqrt(np.mean(arr ** 2)))
+    rms = _active_speech_rms(arr)
     if rms <= 1e-5:
         return arr
     gain = max(min_gain, min(max_gain, target_rms / rms))
     out = arr * gain
     peak = float(np.max(np.abs(out)))
-    if peak > 0.96:
-        out = (out / peak) * 0.96
+    if peak > 0.94:
+        out = (out / peak) * 0.94
     return out.astype(np.float32)
+
+
+def master_voice_audio(
+    wav: np.ndarray,
+    sample_rate: int,
+    *,
+    enabled: bool = True,
+    target_active_db: float = -14.5,
+    is_whisper: bool = False,
+) -> np.ndarray:
+    """
+    Studio broadcast warm voice mastering chain (100% server-side):
+    1. Cleans sub-65Hz rumble & adds warm low-mid body (+2.4 dB @ 160 Hz, -1.0 dB @ 450 Hz).
+    2. Tames neural vocoder harshness & ear-fatigue zone (-2.8 dB @ 3.2 kHz, -2.5 dB shelf @ 6.2 kHz, 10.5 kHz LPF).
+    3. Stabilizes volume smoothly with a soft-knee vocal compressor (3.2:1) + gentle lookahead limiter.
+    4. Normalizes active speech RMS to consistent broadcast loudness with a tape-like soft ceiling at -1.5 dBFS.
+    """
+    arr = np.asarray(wav, dtype=np.float32).reshape(-1)
+    if not enabled or len(arr) < int(sample_rate * 0.12):
+        return arr
+    peak_in = float(np.max(np.abs(arr)))
+    if peak_in < 1e-5:
+        return arr
+
+    arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+    processed = arr
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if ffmpeg_bin:
+        try:
+            in_buf = io.BytesIO()
+            sf.write(in_buf, np.clip(arr, -1.0, 1.0), sample_rate, format="WAV", subtype="PCM_16")
+            af = ",".join(
+                [
+                    "highpass=f=65:p=2",
+                    "equalizer=f=160:t=q:w=1.0:g=2.4",
+                    "equalizer=f=450:t=q:w=1.2:g=-1.0",
+                    "equalizer=f=3200:t=q:w=1.1:g=-2.8",
+                    "highshelf=f=6200:t=q:w=0.7:g=-2.5",
+                    "lowpass=f=10500:p=2",
+                    "acompressor=threshold=-22dB:ratio=3.2:attack=8:release=150:knee=6:makeup=3dB",
+                    "alimiter=level_in=1:level_out=0.88:limit=0.88:attack=5:release=60:asc=1",
+                ]
+            )
+            cmd = [
+                ffmpeg_bin,
+                "-y",
+                "-f",
+                "wav",
+                "-i",
+                "pipe:0",
+                "-af",
+                af,
+                "-ar",
+                str(sample_rate),
+                "-ac",
+                "1",
+                "-f",
+                "wav",
+                "pipe:1",
+            ]
+            proc = subprocess.run(cmd, input=in_buf.getvalue(), capture_output=True, check=False)
+            if proc.returncode == 0 and proc.stdout:
+                out_data, _ = sf.read(io.BytesIO(proc.stdout), dtype="float32", always_2d=False)
+                out_arr = np.asarray(out_data, dtype=np.float32).reshape(-1)
+                if len(out_arr) > 0:
+                    processed = np.nan_to_num(out_arr, nan=0.0, posinf=0.0, neginf=0.0)
+        except Exception:
+            processed = arr
+
+    # Final active-speech loudness leveling + tape-like soft ceiling at -1.5 dBFS (0.84)
+    eff_target_db = (target_active_db - 4.0) if is_whisper else target_active_db
+    target_rms = float(10.0 ** (eff_target_db / 20.0))
+    act_rms = _active_speech_rms(processed)
+    if act_rms > 1e-5:
+        gain = max(0.40, min(2.60, target_rms / act_rms))
+        processed = processed * gain
+
+    knee_start = 0.65
+    ceiling = 0.84
+    abs_p = np.abs(processed)
+    over = abs_p > knee_start
+    if np.any(over):
+        s = np.sign(processed[over])
+        excess = (abs_p[over] - knee_start) / (ceiling - knee_start)
+        processed = processed.copy()
+        processed[over] = s * (knee_start + (ceiling - knee_start) * np.tanh(excess))
+
+    return np.clip(processed, -0.95, 0.95).astype(np.float32)
 
 
 def apply_vocal_expression_effect(

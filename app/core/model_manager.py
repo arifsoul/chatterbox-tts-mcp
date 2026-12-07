@@ -25,6 +25,7 @@ from app.config import Settings
 from app.core.audio import (
     adjust_speed,
     apply_vocal_expression_effect,
+    master_voice_audio,
     match_rms_loudness,
     stitch_audio_chunks,
     trim_and_clean_event_audio,
@@ -991,8 +992,8 @@ class ModelManager:
         custom_dict = self.pronunciation_dict.get() if (use_norm and use_foreign) else {}
 
         segments = parse_tagged_segments(text, default_emotion=emotion, default_intensity=intensity)
-        # Store (kind, wav_np) so paralinguistic events can be RMS-matched to surrounding speech
-        rendered_pieces: List[Tuple[str, np.ndarray]] = []
+        # Store (kind, wav_np, em_label) so speech chunks & paralinguistic events are volume-leveled smoothly
+        rendered_pieces: List[Tuple[str, np.ndarray, Optional[str]]] = []
         total_chunks = 0
         used_emotions: List[str] = []
         models_used: List[str] = []
@@ -1073,7 +1074,7 @@ class ModelManager:
                                 max_duration_sec=piece.event.max_duration_sec,
                             )
                             if len(ev_np) > 0:
-                                rendered_pieces.append(("event", ev_np))
+                                rendered_pieces.append(("event", ev_np, None))
                             continue
 
                         lang_segments = split_language_segments(
@@ -1188,7 +1189,7 @@ class ModelManager:
                                 seg_total_speed = max(0.5, min(2.0, float(speed) * float(em_speed)))
                                 if abs(seg_total_speed - 1.0) >= 1e-3:
                                     wav_np = adjust_speed(wav_np, int(seg_model.sr), seg_total_speed)
-                                rendered_pieces.append(("speech", wav_np))
+                                rendered_pieces.append(("speech", wav_np, em_label))
             finally:
                 # Always restore default conditionals on every touched model so voice identity never leaks
                 for touched in touched_entries.values():
@@ -1202,27 +1203,52 @@ class ModelManager:
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
 
-        # Match paralinguistic event loudness smoothly to surrounding speech RMS
-        speech_rms_vals = [
-            float(np.sqrt(np.mean(w ** 2)))
-            for kind, w in rendered_pieces
-            if kind == "speech" and len(w) > 0
+        # Level speech chunks smoothly against each other (skipping whisper chunks so they stay intimate)
+        # and match paralinguistic event loudness to surrounding speech RMS.
+        from app.core.audio import _active_speech_rms
+
+        normal_speech_rms_vals = [
+            _active_speech_rms(w)
+            for kind, w, lbl in rendered_pieces
+            if kind == "speech" and len(w) > 0 and not (lbl and "whisper" in lbl.lower())
         ]
-        target_speech_rms = float(np.median(speech_rms_vals)) if speech_rms_vals else 0.0
+        normal_speech_rms_vals = [v for v in normal_speech_rms_vals if v > 1e-4]
+        target_speech_rms = float(np.median(normal_speech_rms_vals)) if normal_speech_rms_vals else 0.0
         all_wavs: List[np.ndarray] = []
-        for kind, w in rendered_pieces:
-            if kind == "event" and target_speech_rms > 1e-4:
-                all_wavs.append(match_rms_loudness(w, target_speech_rms * 0.92))
+        for kind, w, lbl in rendered_pieces:
+            if target_speech_rms > 1e-4 and len(w) > 0:
+                if kind == "event":
+                    all_wavs.append(match_rms_loudness(w, target_speech_rms * 0.85))
+                elif kind == "speech" and not (lbl and "whisper" in lbl.lower()):
+                    all_wavs.append(
+                        match_rms_loudness(w, target_speech_rms, max_gain=1.65, min_gain=0.60)
+                    )
+                else:
+                    all_wavs.append(w)
             else:
                 all_wavs.append(w)
 
-        has_events = any(kind == "event" for kind, _ in rendered_pieces)
+        has_events = any(kind == "event" for kind, _, _ in rendered_pieces)
         pause_ms = min(self.settings.chunk_pause_ms, 95) if has_events else self.settings.chunk_pause_ms
         stitched = stitch_audio_chunks(
             all_wavs,
             sample_rate=primary_sr,
             pause_ms=pause_ms,
         )
+
+        # Apply studio warm broadcast mastering (100% server-side; smooths harshness & stabilizes volume)
+        all_speech_whisper = bool(rendered_pieces) and all(
+            (kind != "speech") or bool(lbl and "whisper" in lbl.lower())
+            for kind, _, lbl in rendered_pieces
+        )
+        if self.settings.audio_mastering:
+            stitched = master_voice_audio(
+                stitched,
+                primary_sr,
+                enabled=True,
+                target_active_db=self.settings.audio_mastering_target_db,
+                is_whisper=all_speech_whisper,
+            )
         emotion_summary = ",".join(used_emotions) if used_emotions else None
         return (
             stitched,
@@ -1451,9 +1477,19 @@ class ModelManager:
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
 
+            out_wav = res.wav
+            if self.settings.audio_mastering:
+                out_wav = master_voice_audio(
+                    out_wav,
+                    res.sample_rate,
+                    enabled=True,
+                    target_active_db=self.settings.audio_mastering_target_db,
+                    is_whisper=bool(em_label and "whisper" in em_label.lower()),
+                )
+
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             return VoiceConvertResult(
-                wav=res.wav,
+                wav=out_wav,
                 sample_rate=res.sample_rate,
                 model_id=self.settings.humaneness_vc_model_id,
                 target_voice=target_label,

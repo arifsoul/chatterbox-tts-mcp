@@ -139,6 +139,12 @@ class Settings(BaseSettings):
         default=10, ge=1, le=50, alias="TTS_EXPRESSIVE_VC_FLOW_STEPS"
     )
 
+    # Studio Broadcast Warm Voice Mastering (100% server-side; smooths harshness & stabilizes volume)
+    audio_mastering: bool = Field(default=True, alias="TTS_AUDIO_MASTERING")
+    audio_mastering_target_db: float = Field(
+        default=-14.5, ge=-24.0, le=-10.0, alias="TTS_AUDIO_MASTERING_TARGET_DB"
+    )
+
     # Tunnel (Colab Public URL)
     tunnel_provider: Literal["cloudflared", "cloudflared-named", "ngrok", "none"] = (
         Field(default="ngrok", alias="TTS_TUNNEL_PROVIDER")
